@@ -4,7 +4,7 @@ import {
   ArrowRight, BrainCircuit, Check, FileText, Flag, Image as ImageIcon, Info, Lightbulb,
   Lock, Trash2, Users2, Video,
 } from 'lucide-react'
-import { matchPeople, useStore } from '@/data/store'
+import { matchPeople, useStore, verificationStateFor } from '@/data/store'
 import { Avatar, FieldInfo, LocationMap, MatchRing, cx } from '@/ui/common'
 
 const PRIORITY_TONE: Record<string, string> = {
@@ -131,6 +131,7 @@ export default function ProblemDetail() {
   const routeProblem = useStore((s) => s.routeProblem)
   const removeProblem = useStore((s) => s.removeProblem)
   const setToast = useStore((s) => s.setToast)
+  const verifications = useStore((s) => s.verifications)
 
   const [picked, setPicked] = useState<string[]>([])
   const [showMatcher, setShowMatcher] = useState(false)
@@ -139,6 +140,13 @@ export default function ProblemDetail() {
 
   const reporter = users.find((u) => u.id === problem?.reporterId)
   const existingProject = projects.find((p) => p.problemId === id)
+  const verificationState = problem
+    ? verificationStateFor(
+      problem.id,
+      verifications,
+      !!existingProject && (existingProject.solutionStatus === 'Solved' || existingProject.stage === 'Deployment'),
+    )
+    : null
   const isStudent = currentUser?.role === 'student'
   const isAdmin = currentUser?.role === 'admin'
   const isReporter = currentUser?.id === problem?.reporterId
@@ -176,6 +184,18 @@ export default function ProblemDetail() {
               {problem.analysis?.priority ?? 'Priority pending'}
             </span>
             <span className="chip bg-pine-900 text-white">{problem.status}</span>
+            <span className="chip bg-pine-900/5 text-pine-900/70 font-mono">Tracking: {problem.trackingId ?? problem.id.toUpperCase()}</span>
+            {verificationState && (
+              <Link
+                to={existingProject ? `/project/${existingProject.id}` : '/discover'}
+                className={cx('chip',
+                  verificationState === 'Community Verified' ? 'bg-pine-100 text-pine-800'
+                    : verificationState === 'Awaiting Verification' ? 'bg-royal-100 text-royal-800'
+                      : 'bg-peach-100 text-pine-900')}
+              >
+                {verificationState === 'Community Verified' ? '✓ ' : ''}{verificationState}
+              </Link>
+            )}
             {problem.sensitive && <span className="chip bg-periwinkle text-navy">🔒 Access-controlled</span>}
           </div>
           <h1 className="mt-3 text-2xl font-black leading-snug tracking-tight text-ink sm:text-3xl">{problem.title}</h1>

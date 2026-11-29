@@ -1,10 +1,13 @@
-import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import {
   ArrowRight, FileText, Flag, Send, Star, Upload, Users2,
 } from 'lucide-react'
 import { useStore } from '@/data/store'
 import { Avatar, Bar, FieldInfo, cx } from '@/ui/common'
+import { PriorityBadge } from '@/ui/PriorityBadge'
+import CommunityVerification from '@/ui/CommunityVerification'
+import FeasibilityPanel from '@/ui/FeasibilityPanel'
 import type { TaskStatus } from '@/data/types'
 
 const STAGES = ['Problem Definition', 'Planning', 'Development', 'Testing', 'Prototype', 'Deployment'] as const
@@ -14,7 +17,9 @@ const TASK_COLS: { s: TaskStatus; tone: string }[] = [
   { s: 'Review', tone: 'bg-peach-100 text-pine-900' },
   { s: 'Completed', tone: 'bg-pine-100 text-pine-800' },
 ]
-const TABS = ['Overview', 'Tasks', 'Milestones', 'Files', 'Team Chat', 'Mentor Feedback', 'Validation'] as const
+// Max 5 tabs, ordered by priority. Lower-priority panels live inside their parent tab:
+// Team Chat → Overview, Milestones → Tasks, Mentor Feedback → Validation.
+const TABS = ['Overview', 'Tasks', 'Files', 'Feasibility', 'Validation'] as const
 
 type Tab = (typeof TABS)[number]
 
@@ -41,7 +46,17 @@ export default function ProjectWorkspace() {
   const setSolutionStatus = useStore((s) => s.setSolutionStatus)
   const reopenImprovement = useStore((s) => s.reopenImprovement)
 
-  const [tab, setTab] = useState<Tab>('Overview')
+  const { search } = useLocation()
+  const [tab, setTab] = useState<Tab>(() => {
+    const requested = new URLSearchParams(search).get('tab')
+    return TABS.includes(requested as Tab) ? (requested as Tab) : 'Overview'
+  })
+
+  // Keep the tab in sync when navigation changes ?tab= without remounting.
+  useEffect(() => {
+    const requested = new URLSearchParams(search).get('tab')
+    if (requested && TABS.includes(requested as Tab)) setTab(requested as Tab)
+  }, [search])
   const [msg, setMsg] = useState('')
   const [newFile, setNewFile] = useState('')
   const [reviewComment, setReviewComment] = useState('')
@@ -146,8 +161,8 @@ export default function ProjectWorkspace() {
         <div className="mt-3"><Bar value={project.stageProgress} /></div>
       </div>
 
-      {/* tabs */}
-      <div className="mt-6 flex gap-1 overflow-x-auto border-b border-pine-900/10 pb-px">
+      {/* tabs — five, in priority order */}
+      <div className="mt-6 flex flex-wrap gap-1 border-b border-pine-900/10 pb-px sm:flex-nowrap sm:overflow-x-auto">
         {TABS.map((t) => (
           <button key={t} onClick={() => setTab(t)}
             className={cx('whitespace-nowrap rounded-t-xl px-4 py-2.5 text-[13px] font-bold transition',
@@ -282,7 +297,7 @@ export default function ProjectWorkspace() {
                       <div key={t.id} className="card p-3.5">
                         <div className="flex items-start justify-between gap-2">
                           <span className="text-[13px] font-bold leading-snug text-ink">{t.title}</span>
-                          {t.priority === 'High' && <span className="chip shrink-0 bg-rose-100 text-rose-700">{t.priority}</span>}
+                          <PriorityBadge priority={t.priority} withIcon={false} className="shrink-0 text-[10px]" />
                         </div>
                         <div className="mt-2 flex items-center justify-between gap-2">
                           <span className="flex items-center gap-1.5 text-[11px] font-semibold text-pine-900/55">
@@ -311,9 +326,10 @@ export default function ProjectWorkspace() {
           </div>
         )}
 
-        {/* ── MILESTONES ── */}
-        {tab === 'Milestones' && (
-          <div className="card mx-auto max-w-3xl p-6">
+        {/* ── MILESTONES (inside Tasks) ── */}
+        {tab === 'Tasks' && (
+          <div className="card mx-auto mt-6 max-w-3xl p-6">
+            <h2 className="mb-4 text-sm font-extrabold text-ink">Milestones</h2>
             <div className="space-y-0">
               {myMilestones.map((m, i) => (
                 <div key={m.id} className="relative flex gap-4 pb-6 last:pb-0">
@@ -369,9 +385,13 @@ export default function ProjectWorkspace() {
           </div>
         )}
 
-        {/* ── CHAT ── */}
-        {tab === 'Team Chat' && (
-          <div className="card mx-auto flex max-w-3xl flex-col p-0">
+        {/* ── TEAM CHAT (inside Overview) ── */}
+        {tab === 'Overview' && (
+          <div className="card mx-auto mt-6 flex max-w-3xl flex-col p-0">
+            <div className="flex items-center justify-between border-b border-pine-900/5 px-5 py-3">
+              <h2 className="text-sm font-extrabold text-ink">Team chat</h2>
+              <span className="text-[11px] text-pine-900/45">Team &amp; mentor</span>
+            </div>
             <div className="max-h-[26rem] flex-1 space-y-4 overflow-y-auto p-5">
               {myChat.map((c) => {
                 const u = users.find((x) => x.id === c.authorId)
@@ -403,9 +423,10 @@ export default function ProjectWorkspace() {
           </div>
         )}
 
-        {/* ── MENTOR FEEDBACK ── */}
-        {tab === 'Mentor Feedback' && (
-          <div className="mx-auto max-w-3xl space-y-4">
+        {/* ── MENTOR FEEDBACK (inside Validation) ── */}
+        {tab === 'Validation' && (
+          <div className="mx-auto mt-6 max-w-3xl space-y-4">
+            <h2 className="text-sm font-extrabold text-ink">Mentor feedback</h2>
             {myNotes.map((n) => {
               const a = users.find((x) => x.id === n.authorId)
               return (
@@ -446,6 +467,8 @@ export default function ProjectWorkspace() {
         )}
 
         {/* ── VALIDATION ── */}
+        {tab === 'Feasibility' && <FeasibilityPanel project={project} />}
+
         {tab === 'Validation' && (
           <div className="mx-auto max-w-3xl space-y-6">
             {/* expert review panel */}
@@ -470,6 +493,8 @@ export default function ProjectWorkspace() {
                 </div>
               </div>
             )}
+
+            <CommunityVerification project={project} />
 
             {/* community testing */}
             <div className={cx('card p-6', canValidate && project.validationStatus !== 'Pending' && 'border-royal-300')}>

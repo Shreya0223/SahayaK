@@ -1,9 +1,22 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import {
+  canAdvanceStage, nextProjectStage, transitionAi, transitionNotificationRead, transitionProblem,
+  transitionTask, transitionValidation,
+} from './machines'
 import type {
-  AiAnalysis, CommunityPostKind, DomainId, ExpertReview, Feedback, KgPost, KgReply,
-  Notification, Problem, ProblemCommunity, Project, Role, Task, TaskStatus, User, Lang,
+  AiAnalysis, ApplicationKind, ApplicationStatus, CommunityPostKind, DomainId, EmergencyInfo, EmergencyOffer,
+  EmergencyStatus, Escalation, ExpertMatch, ExpertReview, FeasibilityDecision, FeasibilityInput,
+  FeasibilityReport, Feedback, KgPost, KgReply, MarketplaceApplication,
+  Notification, Problem, ProblemCommunity, Project, Role, SlaConfig, SolutionVerification,
+  Task, TaskStatus, User, Lang, VerificationAnswers, VerificationEvidence, VerificationState,
+  EmergencyAssignment,
 } from './types'
+import { districtName } from '@/lib/geo'
+import { assessFeasibility } from '@/lib/feasibility'
+import {
+  POLICY_VERSION, makeTrackingId, sanitizeMultiline, sanitizeText, stripPreciseLocation,
+} from '@/lib/security'
 import {
   CHAT, FEEDBACKS, FILES, KG_POSTS, KG_REPLIES, MENTOR_NOTES, MILESTONES,
   NOTIFICATIONS, PROBLEMS, PROBLEM_COMMUNITIES, PROJECTS, REVIEWS, TASKS, USERS,
@@ -123,10 +136,49 @@ const PROFILES: Record<DomainId, Record<string, Profile>> = {
   },
 }
 
+export type GrievanceCategory = 'content' | 'privacy' | 'harassment' | 'accessibility' | 'security' | 'other'
+
+export interface Grievance {
+  id: string
+  userId: string
+  category: GrievanceCategory
+  message: string
+  aboutProblem?: string
+  status: 'open' | 'investigating' | 'resolved' | 'rejected'
+  resolutionNote?: string
+  at: string
+}
+
+export interface DeletionRequest {
+  id: string
+  userId: string
+  reason: string
+  status: 'pending' | 'completed' | 'cancelled'
+  requestedAt: string
+  dueBy: string
+}
+
+export interface ConsentState {
+  essential: true
+  analytics: boolean
+  version: string
+  at: string
+}
+
+export interface Referral {
+  id: string
+  inviterId: string
+  email: string
+  at: string
+  status: 'Invited' | 'Joined'
+  credit: number
+}
+
 export interface ProblemDraft {
   title: string
   description: string
   domain: DomainId
+  category?: string
   location: string
   urgency: Problem['urgency']
   peopleAffected: number
@@ -135,6 +187,7 @@ export interface ProblemDraft {
   imageTags?: string[]
   docs?: string[]
   video?: string
+  emergency?: EmergencyInfo
 }
 
 function classify(draft: ProblemDraft): Profile['categories'][number] {
@@ -188,21 +241,52 @@ function reasonsFor(draft: ProblemDraft, priority: AiAnalysis['priority']): stri
   return r
 }
 
-function duplicatesFor(draft: ProblemDraft, excludeId?: string): AiAnalysis['duplicates'] {
-  const tokens = `${draft.title} ${draft.description}`.toLowerCase().split(/\W+/).filter((w) => w.length > 4)
-  return PROBLEMS.filter((p) => p.id !== excludeId)
+export type DuplicateHit = AiAnalysis['duplicates'][number]
+
+/**
+ * Deterministic duplicate scoring across text, category and coarse geography.
+ * Returns candidates only — it never blocks or rejects a submission.
+ */
+export function findDuplicateCandidates(
+  input: { title: string; description: string; domain: DomainId; category?: string; location: string },
+  pool: Problem[],
+  excludeId?: string,
+): DuplicateHit[] {
+  const tokens = `${input.title} ${input.description}`
+    .toLowerCase().split(/\W+/).filter((w) => w.length > 4)
+  const uniqueTokens = [...new Set(tokens)].slice(0, 120)
+  const cat = (input.category ?? '').trim().toLowerCase()
+  const district = districtName(input.location)
+  return pool
+    .filter((p) => p.id !== excludeId && !p.mergedInto)
     .map((p) => {
       const pt = `${p.title} ${p.description}`.toLowerCase()
-      const overlap = tokens.filter((w) => pt.includes(w)).length
-      const sim = Math.min(88, 34 + overlap * 6 + (p.domain === draft.domain ? 8 : 0))
-      return { id: p.id, title: p.title, similarity: sim, status: p.status }
+      const shared = uniqueTokens.filter((w) => pt.includes(w))
+      const pCat = (p.category ?? p.analysis?.category ?? '').trim().toLowerCase()
+      const pDistrict = districtName(p.location)
+      // Geography and domain alone are weak signals: real text or category
+      // overlap is needed before a pair is worth an admin's review.
+      let sim = 20 + shared.length * 5.5
+      if (p.domain === input.domain) sim += 6
+      if (cat && pCat && cat === pCat) sim += 16
+      if (district && pDistrict && district === pDistrict) sim += 14
+      sim = Math.min(96, Math.round(sim))
+      const reasons: string[] = []
+      if (shared.length) reasons.push(`Shared terms: ${shared.slice(0, 3).join(', ')}`)
+      if (cat && pCat && cat === pCat) reasons.push(`Same category (${p.category ?? p.analysis?.category})`)
+      if (district && pDistrict && district === pDistrict) reasons.push(`Same district (${district})`)
+      if (p.domain === input.domain) reasons.push(`Same domain (${p.domain === 'agri' ? 'Agriculture' : 'Healthcare'})`)
+      return {
+        id: p.id, title: p.title, similarity: sim, status: p.status,
+        reasons, location: p.location, trackingId: p.trackingId,
+      }
     })
-    .filter((d) => d.similarity >= 42)
+    .filter((d) => d.similarity >= 45)
     .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, 2)
+    .slice(0, 3)
 }
 
-export function runAiAnalysis(draft: ProblemDraft): AiAnalysis {
+export function runAiAnalysis(draft: ProblemDraft, pool: Problem[] = PROBLEMS): AiAnalysis {
   const prof = PROFILES[draft.domain].default
   const cat = classify(draft)
   const priority = priorityFor(draft)
@@ -212,7 +296,7 @@ export function runAiAnalysis(draft: ProblemDraft): AiAnalysis {
     problemType: cat.type,
     priority,
     priorityReasons: reasonsFor(draft, priority),
-    duplicates: duplicatesFor(draft),
+    duplicates: findDuplicateCandidates({ ...draft, category: draft.category ?? cat.category }, pool),
     knowledgeAreas: cat.areas,
     requiredSkills: cat.skills,
     disciplines: prof.disciplines,
@@ -261,6 +345,131 @@ export function matchPeople(skills: string[], domain: DomainId, team: string[] =
     .sort((a, b) => b.matchPct - a.matchPct)
 }
 
+export interface ExpertCandidate {
+  user: User
+  score: number
+  reasons: string[]
+  roleFit: string
+}
+
+const MATCH_ROLES: Role[] = ['student', 'faculty', 'industry']
+
+/**
+ * Rank students, faculty/researchers and industry experts for a challenge using
+ * required skills, expertise, interests, domain and district. Deterministic and
+ * explainable — every candidate carries the reasons behind its score.
+ */
+export function expertCandidatesFor(p: Problem, users: User[]): ExpertCandidate[] {
+  const required = [
+    ...(p.analysis?.requiredSkills ?? []),
+    ...(p.analysis?.knowledgeAreas ?? []),
+    p.category ?? p.analysis?.category ?? '',
+  ].map((s) => s.toLowerCase()).filter(Boolean)
+  // Challenges that have not been AI-analysed yet still get a real profile:
+  // classify() uses the same deterministic engine as the submission flow.
+  if (required.length === 0) {
+    const cat = classify(p)
+    required.push(
+      cat.category.toLowerCase(),
+      ...cat.skills.map((s) => s.toLowerCase()),
+      ...cat.areas.map((s) => s.toLowerCase()),
+    )
+  }
+  const pDistrict = districtName(p.location)
+
+  return users
+    .filter((u) => MATCH_ROLES.includes(u.role) && u.id !== p.reporterId)
+    .map((u) => {
+      const expertise = [...(u.expertise ?? []), ...(u.skills ?? [])].map((s) => s.toLowerCase())
+      const interests = (u.interests ?? []).map((s) => s.toLowerCase())
+      const expertiseHits = required.filter((n) => expertise.some((e) => e.includes(n) || n.includes(e.split(' ')[0])))
+      const interestHits = required.filter((n) => interests.some((e) => e.includes(n) || n.includes(e.split(' ')[0])))
+      const sameDistrict = !!pDistrict && districtName(u.location) === pDistrict
+
+      let score = 30 + Math.min(4, expertiseHits.length) * 13 + Math.min(3, interestHits.length) * 5
+      if (u.domains?.includes(p.domain)) score += 10
+      if (u.verified) score += 3
+      if (sameDistrict) score += 5
+      score = Math.min(97, score)
+
+      const reasons: string[] = []
+      if (expertiseHits.length) {
+        reasons.push(`${u.role === 'student' ? 'Skills' : 'Expertise'}: ${expertiseHits.slice(0, 3).join(', ')}`)
+      }
+      if (interestHits.length) reasons.push(`Interests: ${interestHits.slice(0, 2).join(', ')}`)
+      if (u.domains?.includes(p.domain)) reasons.push(`Active in ${p.domain === 'agri' ? 'agriculture' : 'healthcare'}`)
+      if (sameDistrict) reasons.push(`Based in ${pDistrict}`)
+      if (u.verified) reasons.push('Verified institution')
+      if (!reasons.length) reasons.push('Adjacent domain expertise')
+
+      const roleFit = u.role === 'student'
+        ? (expertiseHits.length > 1 ? 'Student contributor' : 'Student — learning fit')
+        : u.role === 'faculty'
+          ? 'Faculty mentor / researcher'
+          : 'Industry expert'
+
+      return { user: u, score, reasons, roleFit }
+    })
+    .filter((c) => c.score >= 55)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+}
+
+/* ───────────────── Community verification ───────────────── */
+
+/** Public accountability state derived from real submissions, never guessed. */
+export function verificationStateFor(
+  problemId: string,
+  verifications: SolutionVerification[],
+  implemented: boolean,
+): VerificationState | null {
+  const rows = verifications.filter((v) => v.problemId === problemId)
+  if (rows.some((v) => v.status === 'approved')) return 'Community Verified'
+  if (rows.some((v) => v.status === 'pending')) return 'Awaiting Verification'
+  if (implemented) return 'Implemented'
+  return null
+}
+
+/* ───────────────── Escalation deadlines ───────────────── */
+
+export const DEFAULT_SLA: SlaConfig = {
+  responseHours: 48,
+  criticalDays: 3,
+  highDays: 5,
+  mediumDays: 7,
+  lowDays: 10,
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Parse display dates such as “2 Aug 2026” without timezone surprises. */
+export function problemCreatedAt(p: Problem): Date {
+  if (p.createdAtISO) {
+    const iso = Date.parse(p.createdAtISO)
+    if (!Number.isNaN(iso)) return new Date(iso)
+  }
+  const parsed = Date.parse(p.createdAt)
+  if (!Number.isNaN(parsed)) return new Date(parsed)
+  return new Date()
+}
+
+export function resolutionDaysFor(p: Problem, sla: SlaConfig): number {
+  const pr = (p.analysis?.priority ?? '').toLowerCase()
+  if (pr.includes('critical') || p.urgency === 'critical') return sla.criticalDays
+  if (pr.includes('high') || p.urgency === 'high') return sla.highDays
+  if (pr.includes('low') || p.urgency === 'low') return sla.lowDays
+  return sla.mediumDays
+}
+
+export function deadlinesFor(p: Problem, sla: SlaConfig) {
+  const created = problemCreatedAt(p)
+  return {
+    created,
+    responseDue: new Date(created.getTime() + sla.responseHours * 60 * 60 * 1000),
+    resolutionDue: new Date(created.getTime() + resolutionDaysFor(p, sla) * DAY_MS),
+  }
+}
+
 export function matchScoreFor(user: User, p: Problem): number {
   if (user.role !== 'student' || !p.analysis) return 0
   const needed = p.analysis.requiredSkills.map((s) => s.toLowerCase())
@@ -295,7 +504,23 @@ interface State {
   notifications: Notification[]
   auditLog: { id: string; at: string; actor: string; action: string }[]
   toast: string | null
+  toastTone: 'info' | 'success' | 'error'
   lang: Lang
+  draft: ProblemDraft | null
+  referrals: Referral[]
+  recentlyRemoved: { problem: Problem; community?: ProblemCommunity }[]
+  consent: ConsentState | null
+  grievances: Grievance[]
+  deletionRequests: DeletionRequest[]
+  /** AI expert-match suggestions, always human-reviewed before users see them. */
+  matches: ExpertMatch[]
+  verifications: SolutionVerification[]
+  escalations: Escalation[]
+  sla: SlaConfig
+  feasibilityReports: FeasibilityReport[]
+  applications: MarketplaceApplication[]
+  emergencyOffers: EmergencyOffer[]
+  emergencyAssignments: EmergencyAssignment[]
 
   login: (email: string, name?: string) => User | null
   demoLogin: (role: Role) => void
@@ -303,8 +528,58 @@ interface State {
   register: (name: string, role: Role, email: string) => User
   completeOnboarding: (patch: Partial<User>) => void
   updateProfile: (patch: Partial<User>) => void
-  setToast: (t: string | null) => void
+  setToast: (t: string | null, tone?: 'info' | 'success' | 'error') => void
   setLang: (l: Lang) => void
+  saveDraft: (d: ProblemDraft | null) => void
+  clearDraft: () => void
+  inviteReferral: (email: string) => { ok: boolean; message: string }
+  markReferralJoined: (email: string) => void
+  setConsent: (analytics: boolean) => void
+  submitGrievance: (input: { category: GrievanceCategory; message: string; aboutProblem?: string }) => { ok: boolean; message: string; id?: string }
+  setGrievanceStatus: (id: string, status: Grievance['status'], note?: string) => void
+  requestDataDeletion: (reason: string) => { ok: boolean; message: string }
+  cancelDeletionRequest: (id: string) => void
+  generateMatches: (problemId: string) => number
+  approveMatch: (matchId: string) => void
+  rejectMatch: (matchId: string) => void
+  expressInterest: (matchId: string, note?: string) => { ok: boolean; message: string }
+  mergeProblems: (primaryId: string, duplicateId: string, note?: string) => { ok: boolean; message: string }
+
+  submitVerification: (input: {
+    projectId: string
+    rating: number
+    answers: VerificationAnswers
+    comment: string
+    evidence: VerificationEvidence[]
+  }) => { ok: boolean; message: string; id?: string }
+  reviewVerification: (id: string, decision: 'approved' | 'rejected', note?: string) => { ok: boolean; message: string }
+  refreshEscalations: () => number
+  acknowledgeEscalation: (id: string) => void
+  resolveEscalation: (id: string, note?: string) => void
+  reassignEscalation: (id: string, userId: string, note?: string) => void
+  setSla: (patch: Partial<SlaConfig>) => void
+
+  saveFeasibility: (projectId: string, input: FeasibilityInput) => { ok: boolean; message: string; id?: string }
+  reviewFeasibility: (reportId: string, decision: FeasibilityDecision, note: string) => { ok: boolean; message: string }
+  applyToChallenge: (input: {
+    problemId: string
+    kind: ApplicationKind
+    orgName?: string
+    message: string
+    proposalTitle?: string
+    proposalSummary?: string
+    budget?: string
+    timeline?: string
+  }) => { ok: boolean; message: string; id?: string }
+  decideApplication: (id: string, status: 'accepted' | 'declined', note?: string) => { ok: boolean; message: string }
+  withdrawApplication: (id: string) => void
+  updateEmergencyStatus: (problemId: string, status: EmergencyStatus) => { ok: boolean; message: string }
+  offerEmergencyHelp: (input: { problemId?: string; kind: EmergencyOffer['kind']; details: string }) => { ok: boolean; message: string }
+  assignResponder: (problemId: string, userId: string, role?: string) => { ok: boolean; message: string }
+  bulkRouteProblems: (ids: string[], status: Problem['status']) => void
+  bulkAnalyzeProblems: (ids: string[]) => void
+  removeProblems: (ids: string[]) => void
+  undoRemove: () => void
 
   addProblem: (draft: ProblemDraft) => Problem
   removeProblem: (id: string) => void
@@ -367,7 +642,22 @@ export const useStore = create<State>()(
         { id: 'a0', at: '15 Sep 2026 · 11:00', actor: 'Dr. Meera Iyer', action: 'Routed problem p4 to student matching after domain validation' },
       ],
       toast: null,
+      toastTone: 'info',
       lang: 'en',
+      draft: null,
+      referrals: [],
+      recentlyRemoved: [],
+      consent: null,
+      grievances: [],
+      deletionRequests: [],
+      matches: [],
+      verifications: [],
+      escalations: [],
+      sla: DEFAULT_SLA,
+      feasibilityReports: [],
+      applications: [],
+      emergencyOffers: [],
+      emergencyAssignments: [],
 
       /* ── auth ── */
       login: (email, name) => {
@@ -418,15 +708,660 @@ export const useStore = create<State>()(
           const updated = { ...s.currentUser, ...patch }
           return { currentUser: updated, users: s.users.map((u) => (u.id === updated.id ? updated : u)) }
         }),
-      setToast: (t) => set({ toast: t }),
+      setToast: (t, tone = 'info') => set({ toast: t, toastTone: tone }),
       setLang: (l) => set({ lang: l }),
+      saveDraft: (d) => set({ draft: d }),
+      clearDraft: () => {
+        set({ draft: null })
+        try { localStorage.removeItem('sahayak:draft:report-problem') } catch { /* ignore */ }
+      },
+      inviteReferral: (email) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to invite people' }
+        const e = email.trim().toLowerCase()
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) return { ok: false, message: 'Enter a valid email address' }
+        if (e === cu.email?.toLowerCase()) return { ok: false, message: 'Use someone else\u2019s email' }
+        if (get().referrals.some((r) => r.inviterId === cu.id && r.email === e)) {
+          return { ok: false, message: 'You already invited this person' }
+        }
+        const r: Referral = { id: uid('ref'), inviterId: cu.id, email: e, at: nowStamp(), status: 'Invited', credit: 0 }
+        set((s) => ({ referrals: [r, ...s.referrals] }))
+        get().audit(`${cu.name} invited ${e} to SahayaK`)
+        return { ok: true, message: `Invite logged for ${e} — share your link to make it easy` }
+      },
+      markReferralJoined: (email) =>
+        set((s) => ({
+          referrals: s.referrals.map((r) =>
+            r.inviterId === s.currentUser?.id && r.email === email.trim().toLowerCase()
+              ? { ...r, status: 'Joined', credit: 50 }
+              : r),
+        })),
+      setConsent: (analytics) => {
+        const consent: ConsentState = { essential: true, analytics, version: POLICY_VERSION, at: new Date().toISOString() }
+        set({ consent })
+        try {
+          localStorage.setItem('sahayak-cookie-consent', analytics ? 'accepted' : 'rejected')
+          localStorage.setItem('sahayak-consent', JSON.stringify(consent))
+        } catch { /* storage unavailable */ }
+        window.dispatchEvent(new CustomEvent('sahayak:consent', { detail: analytics ? 'accepted' : 'rejected' }))
+        get().audit(`Consent updated: analytics ${analytics ? 'granted' : 'denied'} (policy v${POLICY_VERSION})`)
+      },
+      submitGrievance: ({ category, message, aboutProblem }) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to file a grievance' }
+        const safe = sanitizeMultiline(message, 4000)
+        if (safe.length < 20) return { ok: false, message: 'Please describe the issue in at least 20 characters' }
+        const g: Grievance = {
+          id: uid('gr'), userId: cu.id, category, message: safe, aboutProblem,
+          status: 'open', at: `${nowStamp()} · ${timeNow()}`,
+        }
+        set((s) => ({ grievances: [g, ...s.grievances] }))
+        get().users.filter((u) => u.role === 'admin').forEach((a) =>
+          get().notify(a.id, { type: 'system', text: `New ${category} grievance from ${cu.name}`, link: '/admin' }))
+        get().audit(`Grievance filed (${category}) by ${cu.name}`)
+        return { ok: true, message: 'Grievance received — the trust team responds within 5 working days', id: g.id }
+      },
+      setGrievanceStatus: (id, status, note) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return
+        set((s) => ({
+          grievances: s.grievances.map((g) => (g.id === id
+            ? { ...g, status, resolutionNote: note ? sanitizeMultiline(note, 1000) : g.resolutionNote }
+            : g)),
+        }))
+        const g = get().grievances.find((x) => x.id === id)
+        if (g) get().notify(g.userId, { type: 'system', text: `Your grievance is now ${status}`, link: '/privacy' })
+        get().audit(`Grievance ${id} → ${status}`)
+      },
+      requestDataDeletion: (reason) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to request deletion' }
+        if (get().deletionRequests.some((d) => d.userId === cu.id && d.status === 'pending')) {
+          return { ok: false, message: 'You already have a deletion request in progress' }
+        }
+        const now = new Date()
+        const due = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+        const req: DeletionRequest = {
+          id: uid('del'), userId: cu.id, reason: sanitizeMultiline(reason, 1000),
+          status: 'pending', requestedAt: now.toISOString(), dueBy: due.toISOString(),
+        }
+        set((s) => ({ deletionRequests: [req, ...s.deletionRequests] }))
+        get().users.filter((u) => u.role === 'admin').forEach((a) =>
+          get().notify(a.id, { type: 'system', text: `Data deletion requested by ${cu.name} — due ${due.toLocaleDateString('en-IN')}`, link: '/admin' }))
+        get().audit(`Data deletion requested by ${cu.name} (30-day window)`)
+        return { ok: true, message: 'Request recorded. Your data is deleted within 30 days; you can cancel until then.' }
+      },
+      cancelDeletionRequest: (id) => {
+        const cu = get().currentUser
+        set((s) => ({
+          deletionRequests: s.deletionRequests.map((d) =>
+            d.id === id && d.userId === cu?.id && d.status === 'pending' ? { ...d, status: 'cancelled' } : d),
+        }))
+        get().audit('Data deletion request cancelled by the account owner')
+        get().setToast('Deletion request cancelled — your account is unchanged', 'success')
+      },
+      /* ── expert matching (AI suggests, admins approve) ── */
+      generateMatches: (problemId) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return 0
+        const p = get().problems.find((x) => x.id === problemId)
+        if (!p) return 0
+        const candidates = expertCandidatesFor(p, get().users)
+        const existing = get().matches.filter((m) => m.problemId === problemId)
+        const keep = existing.filter((m) => m.status !== 'suggested')
+        const keepIds = new Set(keep.map((m) => m.userId))
+        const fresh: ExpertMatch[] = candidates
+          .filter((c) => !keepIds.has(c.user.id))
+          .map((c) => ({
+            id: uid('m'), problemId, userId: c.user.id, score: c.score,
+            reasons: c.reasons, roleFit: c.roleFit, status: 'suggested', createdAt: nowStamp(),
+          }))
+        set((s) => ({ matches: [...s.matches.filter((m) => m.problemId !== problemId), ...keep, ...fresh] }))
+        get().audit(`AI expert matching run for “${p.title.slice(0, 40)}…” — ${fresh.length} suggestion(s) awaiting admin review`)
+        return fresh.length
+      },
+      approveMatch: (matchId) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return
+        const m = get().matches.find((x) => x.id === matchId)
+        if (!m || m.status !== 'suggested') return
+        set((s) => ({
+          matches: s.matches.map((x) => (x.id === matchId
+            ? { ...x, status: 'approved', reviewedBy: cu.name, reviewedAt: nowStamp() } : x)),
+        }))
+        const p = get().problems.find((x) => x.id === m.problemId)
+        const u = get().users.find((x) => x.id === m.userId)
+        if (u && p) {
+          get().notify(u.id, {
+            type: 'match',
+            text: `You were recommended for “${p.title.slice(0, 52)}…” (${m.score}% match) — review and express interest`,
+            link: '/matches',
+          })
+        }
+        get().audit(`Expert match approved: ${u?.name ?? m.userId} ↔ “${p?.title.slice(0, 36)}…”`)
+        get().setToast(`Match approved — ${u?.name ?? 'expert'} has been notified`, 'success')
+      },
+      rejectMatch: (matchId) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return
+        set((s) => ({
+          matches: s.matches.map((x) => (x.id === matchId
+            ? { ...x, status: 'rejected', reviewedBy: cu.name, reviewedAt: nowStamp() } : x)),
+        }))
+        get().audit(`Expert match rejected after admin review (${matchId})`)
+      },
+      expressInterest: (matchId, note) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to express interest' }
+        const m = get().matches.find((x) => x.id === matchId)
+        if (!m || m.userId !== cu.id) return { ok: false, message: 'This match is not assigned to you' }
+        if (m.status !== 'approved') return { ok: false, message: 'This match is still awaiting admin approval' }
+        const p = get().problems.find((x) => x.id === m.problemId)
+        if (!p) return { ok: false, message: 'The challenge is no longer available' }
+        set((s) => ({
+          matches: s.matches.map((x) => (x.id === matchId
+            ? { ...x, status: 'interested', interestNote: note ? sanitizeMultiline(note, 500) : undefined, interestedAt: nowStamp() }
+            : x)),
+        }))
+        get().users.filter((u) => u.role === 'admin').forEach((a) =>
+          get().notify(a.id, { type: 'match', text: `${cu.name} expressed interest in “${p.title.slice(0, 48)}…”`, link: '/admin' }))
+        get().notify(p.reporterId, { type: 'match', text: `${cu.name} offered to help solve your challenge: “${p.title.slice(0, 48)}…”`, link: `/problem/${p.id}` })
+        get().audit(`${cu.name} expressed interest in joining “${p.title.slice(0, 40)}…”`)
+        return { ok: true, message: 'Interest shared — admins and the reporter can now follow up' }
+      },
+      /* ── duplicate merge (admin, never automatic) ── */
+      mergeProblems: (primaryId, duplicateId, note) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return { ok: false, message: 'Only admins can merge reports' }
+        if (primaryId === duplicateId) return { ok: false, message: 'Pick two different challenges' }
+        const primary = get().problems.find((p) => p.id === primaryId)
+        const dup = get().problems.find((p) => p.id === duplicateId)
+        if (!primary || !dup) return { ok: false, message: 'Challenge not found' }
+        if (primary.mergedInto || dup.mergedInto) return { ok: false, message: 'One of these reports is already merged' }
+        const primaryTracking = primary.trackingId ?? makeTrackingId()
+        const dupTracking = dup.trackingId ?? makeTrackingId()
+        const reporter = get().users.find((u) => u.id === dup.reporterId)
+        const absorbed = [
+          ...(dup.mergedReports ?? []),
+          {
+            problemId: dup.id,
+            trackingId: dupTracking,
+            reporterId: dup.reporterId,
+            reporterName: reporter?.name ?? 'Citizen reporter',
+            location: dup.location,
+            createdAt: dup.createdAt,
+            contact: dup.contact,
+          },
+        ]
+        set((s) => ({
+          problems: s.problems.map((p) => {
+            if (p.id === primaryId) {
+              return { ...p, trackingId: primaryTracking, mergedReports: [...(p.mergedReports ?? []), ...absorbed] }
+            }
+            if (p.id === duplicateId) {
+              return { ...p, trackingId: dupTracking, mergedInto: primaryId, hiddenFromDiscover: true }
+            }
+            return p
+          }),
+        }))
+        get().notify(dup.reporterId, {
+          type: 'system',
+          text: `Your report ${dupTracking} was linked to ${primaryTracking} after admin review. Your tracking ID and details are preserved.`,
+          link: `/problem/${primaryId}`,
+        })
+        get().audit(`Merged duplicate “${dup.title.slice(0, 36)}…” into “${primary.title.slice(0, 36)}…”${note ? ` — ${sanitizeText(note, 200)}` : ''}`)
+        return { ok: true, message: `Merged. ${dupTracking} is preserved under ${primaryTracking}.` }
+      },
+      /* ── community verification (citizen evidence → admin review) ── */
+      submitVerification: ({ projectId, rating, answers, comment, evidence }) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to verify a solution' }
+        const project = get().projects.find((p) => p.id === projectId)
+        if (!project) return { ok: false, message: 'Project not found' }
+        const allowed = isCommunity(cu.role) || project.team.includes(cu.id) || get().problems.find((p) => p.id === project.problemId)?.reporterId === cu.id
+        if (!allowed) return { ok: false, message: 'Only community members who used the solution can verify it' }
+        const existing = get().verifications.find((v) =>
+          v.projectId === projectId && v.userId === cu.id && v.status !== 'rejected')
+        if (existing) {
+          return { ok: false, message: existing.status === 'approved' ? 'You already verified this solution' : 'Your verification is already awaiting admin review' }
+        }
+        if (rating < 1 || rating > 5) return { ok: false, message: 'Choose a satisfaction rating from 1 to 5' }
+        const safeComment = sanitizeMultiline(comment, 1500)
+        if (safeComment.length < 20) return { ok: false, message: 'Describe what you used in at least 20 characters' }
+        const v: SolutionVerification = {
+          id: uid('vf'), projectId, problemId: project.problemId, userId: cu.id,
+          rating, answers,
+          comment: safeComment,
+          evidence: evidence.slice(0, 6).map((e) => ({ ...e, name: sanitizeText(e.name, 120), kind: sanitizeText(e.kind, 40) })),
+          status: 'pending', at: `${nowStamp()} · ${timeNow()}`,
+        }
+        set((s) => ({ verifications: [v, ...s.verifications] }))
+        get().users.filter((u) => u.role === 'admin').forEach((a) =>
+          get().notify(a.id, { type: 'validation', text: `Verification submitted for “${project.name}” — evidence needs admin review`, link: '/admin' }))
+        get().audit(`Community verification submitted for “${project.name}” (${v.evidence.length} evidence file(s))`)
+        return { ok: true, message: 'Verification submitted — it stays “Awaiting Verification” until an admin reviews the evidence.', id: v.id }
+      },
+      reviewVerification: (id, decision, note) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return { ok: false, message: 'Only admins can review verification evidence' }
+        const v = get().verifications.find((x) => x.id === id)
+        if (!v) return { ok: false, message: 'Verification not found' }
+        if (v.status !== 'pending') return { ok: false, message: 'This verification has already been reviewed' }
+        if (v.userId === cu.id) return { ok: false, message: 'You cannot review your own verification' }
+        const safeNote = note ? sanitizeMultiline(note, 1000) : ''
+        if (decision === 'approved') {
+          if (v.evidence.length === 0) return { ok: false, message: 'Cannot verify: no supporting photograph or evidence was attached.' }
+          if (v.answers.implemented === 'No') return { ok: false, message: 'Cannot verify: the reporter says the solution is not implemented at their location.' }
+          if (v.rating < 1) return { ok: false, message: 'Cannot verify: no satisfaction rating was provided.' }
+        }
+        if (decision === 'rejected' && safeNote.length < 10) {
+          return { ok: false, message: 'Add a short reason so the citizen understands the rejection' }
+        }
+        set((s) => ({
+          verifications: s.verifications.map((x) => (x.id === id
+            ? { ...x, status: decision, reviewedBy: cu.name, reviewedAt: `${nowStamp()} · ${timeNow()}`, reviewNote: safeNote || undefined }
+            : x)),
+        }))
+        const problem = get().problems.find((p) => p.id === v.problemId)
+        const project = get().projects.find((p) => p.id === v.projectId)
+        get().notify(v.userId, {
+          type: 'validation',
+          text: decision === 'approved'
+            ? `Your verification of “${project?.name ?? 'a solution'}” was approved — community verified`
+            : `Your verification of “${project?.name ?? 'a solution'}” was not accepted${safeNote ? `: ${safeNote.slice(0, 80)}` : ''}`,
+          link: project ? `/project/${project.id}` : '/discover',
+        })
+        if (problem) get().notify(problem.reporterId, {
+          type: 'validation',
+          text: decision === 'approved'
+            ? `“${project?.name ?? 'A solution'}” is now Community Verified by citizens`
+            : `A verification for “${project?.name ?? 'a solution'}” was reviewed and not verified`,
+          link: `/problem/${problem.id}`,
+        })
+        get().audit(`Verification ${decision} for “${project?.name ?? v.projectId}” by ${cu.name}${safeNote ? ` — ${safeNote.slice(0, 60)}` : ''}`)
+        return {
+          ok: true,
+          message: decision === 'approved'
+            ? 'Verification approved — the project now shows Community Verified'
+            : 'Verification rejected with your reason; the citizen has been notified',
+        }
+      },
+
+      /* ── escalation / accountability ── */
+      refreshEscalations: () => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return 0
+        const now = Date.now()
+        const open = new Set(get().escalations.filter((e) => e.status !== 'resolved').map((e) => e.problemId))
+        const created: Escalation[] = []
+        for (const p of get().problems) {
+          if (p.mergedInto || ['Solved', 'Needs Improvement'].includes(p.status) || open.has(p.id)) continue
+          const { responseDue, resolutionDue } = deadlinesFor(p, get().sla)
+          const responseOverdue = now > responseDue.getTime() && ['Submitted', 'Under Review'].includes(p.status)
+          const resolutionOverdue = now > resolutionDue.getTime()
+          if (!responseOverdue && !resolutionOverdue) continue
+          const daysLate = Math.max(1, Math.ceil((now - resolutionDue.getTime()) / DAY_MS))
+          const reason = responseOverdue
+            ? `No review response within ${get().sla.responseHours} hours of submission`
+            : `Resolution overdue by ${daysLate} day${daysLate === 1 ? '' : 's'} against the ${resolutionDaysFor(p, get().sla)}-day commitment`
+          const e: Escalation = {
+            id: uid('esc'), problemId: p.id, reason,
+            level: daysLate > resolutionDaysFor(p, get().sla) ? 2 : 1,
+            dueAt: resolutionDue.toISOString(), createdAt: new Date().toISOString(),
+            status: 'open',
+            history: [{
+              id: uid('ee'), at: `${nowStamp()} · ${timeNow()}`, actorId: 'system', actorName: 'SahayaK SLA monitor',
+              action: 'Escalation raised', note: reason,
+            }],
+          }
+          created.push(e)
+          get().users.filter((u) => u.role === 'admin').forEach((a) =>
+            get().notify(a.id, { type: 'system', text: `Escalated: “${p.title.slice(0, 52)}…” — ${reason}`, link: '/admin' }))
+          const project = p.projectId ? get().projects.find((x) => x.id === p.projectId) : undefined
+          const mentorId = project?.mentorId
+          if (mentorId) get().notify(mentorId, { type: 'system', text: `Accountability: “${p.title.slice(0, 52)}…” is overdue and needs attention`, link: `/problem/${p.id}` })
+          get().notify(p.reporterId, { type: 'system', text: `Your challenge “${p.title.slice(0, 48)}…” is overdue — it has been escalated to administrators`, link: `/problem/${p.id}` })
+          get().audit(`Escalation level ${e.level} raised for “${p.title.slice(0, 40)}…” — ${reason}`)
+        }
+        if (created.length) {
+          set((s) => ({ escalations: [...created, ...s.escalations] }))
+          get().setToast(`${created.length} overdue challenge${created.length === 1 ? '' : 's'} escalated to administrators`, 'error')
+        }
+        return created.length
+      },
+      acknowledgeEscalation: (id) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return
+        set((s) => ({
+          escalations: s.escalations.map((e) => (e.id === id && e.status === 'open'
+            ? {
+              ...e, status: 'acknowledged',
+              history: [...e.history, { id: uid('ee'), at: `${nowStamp()} · ${timeNow()}`, actorId: cu.id, actorName: cu.name, action: 'Acknowledged by administrator' }],
+            } : e)),
+        }))
+        const e = get().escalations.find((x) => x.id === id)
+        const p = e ? get().problems.find((x) => x.id === e.problemId) : undefined
+        if (p) get().notify(p.reporterId, { type: 'system', text: `An administrator acknowledged the delay on “${p.title.slice(0, 48)}…”`, link: `/problem/${p.id}` })
+        get().audit(`Escalation acknowledged (${id})`)
+      },
+      resolveEscalation: (id, note) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return
+        const safeNote = note ? sanitizeMultiline(note, 500) : ''
+        set((s) => ({
+          escalations: s.escalations.map((e) => (e.id === id && e.status !== 'resolved'
+            ? {
+              ...e, status: 'resolved', resolvedAt: new Date().toISOString(), resolutionNote: safeNote || undefined,
+              history: [...e.history, { id: uid('ee'), at: `${nowStamp()} · ${timeNow()}`, actorId: cu.id, actorName: cu.name, action: 'Escalation resolved', note: safeNote }],
+            } : e)),
+        }))
+        const e = get().escalations.find((x) => x.id === id)
+        const p = e ? get().problems.find((x) => x.id === e.problemId) : undefined
+        if (p) get().notify(p.reporterId, { type: 'system', text: `The delay on “${p.title.slice(0, 48)}…” has been resolved${safeNote ? `: ${safeNote.slice(0, 60)}` : ''}`, link: `/problem/${p.id}` })
+        get().audit(`Escalation resolved (${id})`)
+        get().setToast('Escalation resolved — reporter notified', 'success')
+      },
+      reassignEscalation: (id, userId, note) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return
+        const target = get().users.find((u) => u.id === userId)
+        if (!target) return
+        const safeNote = note ? sanitizeMultiline(note, 500) : ''
+        set((s) => ({
+          escalations: s.escalations.map((e) => (e.id === id && e.status !== 'resolved'
+            ? {
+              ...e, assignedTo: userId,
+              history: [...e.history, {
+                id: uid('ee'), at: `${nowStamp()} · ${timeNow()}`, actorId: cu.id, actorName: cu.name,
+                action: `Reassigned to ${target.name}`, note: safeNote,
+              }],
+            } : e)),
+        }))
+        get().notify(userId, { type: 'system', text: `You were assigned an overdue challenge — accountability review needed`, link: '/admin' })
+        get().audit(`Escalation ${id} reassigned to ${target.name}`)
+        get().setToast(`Reassigned to ${target.name} — they have been notified`, 'success')
+      },
+      setSla: (patch) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return
+        const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(n)))
+        const next: SlaConfig = {
+          responseHours: clamp(patch.responseHours ?? get().sla.responseHours, 1, 720),
+          criticalDays: clamp(patch.criticalDays ?? get().sla.criticalDays, 1, 90),
+          highDays: clamp(patch.highDays ?? get().sla.highDays, 1, 90),
+          mediumDays: clamp(patch.mediumDays ?? get().sla.mediumDays, 1, 120),
+          lowDays: clamp(patch.lowDays ?? get().sla.lowDays, 1, 180),
+        }
+        set({ sla: next })
+        get().audit(`SLA updated: response ${next.responseHours}h · critical ${next.criticalDays}d · high ${next.highDays}d · medium ${next.mediumDays}d · low ${next.lowDays}d`)
+        get().setToast('Deadlines updated — next escalation check uses the new policy', 'success')
+      },
+
+      /* ── solution feasibility ── */
+      saveFeasibility: (projectId, input) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to assess a proposal' }
+        const project = get().projects.find((p) => p.id === projectId)
+        if (!project) return { ok: false, message: 'Project not found' }
+        const problem = get().problems.find((p) => p.id === project.problemId)
+        const allowed = cu.role === 'admin' || cu.role === 'faculty' || project.team.includes(cu.id) || problem?.reporterId === cu.id
+        if (!allowed) return { ok: false, message: 'Only the project team, reporter, faculty or admins can assess this proposal' }
+        if (sanitizeText(input.solutionTitle, 140).length < 8) return { ok: false, message: 'Give the proposed solution a clear title' }
+        if (sanitizeMultiline(input.summary, 2000).length < 40) return { ok: false, message: 'Describe the proposed solution in at least 40 characters' }
+        if (!Number.isFinite(input.estimatedCost) || input.estimatedCost < 0) return { ok: false, message: 'Enter a valid estimated cost' }
+
+        const cleanInput: FeasibilityInput = {
+          solutionTitle: sanitizeText(input.solutionTitle, 140),
+          summary: sanitizeMultiline(input.summary, 2000),
+          estimatedCost: Math.min(1_000_000_000, Math.round(input.estimatedCost)),
+          teamSize: Math.min(100, Math.max(1, Math.round(input.teamSize || 1))),
+          months: Math.min(120, Math.max(1, Math.round(input.months || 1))),
+          technicalReadiness: input.technicalReadiness,
+          resources: input.resources.slice(0, 12).map((r) => sanitizeText(r, 60)).filter(Boolean),
+          skills: input.skills.slice(0, 12).map((s) => sanitizeText(s, 60)).filter(Boolean),
+          expectedReach: Math.min(10_000_000, Math.max(0, Math.round(input.expectedReach || 0))),
+          risks: input.risks.slice(0, 8).map((r) => sanitizeMultiline(r, 160)).filter(Boolean),
+        }
+        const assessment = assessFeasibility(cleanInput)
+        const report: FeasibilityReport = {
+          id: uid('fz'), projectId, problemId: project.problemId, proposedBy: cu.id,
+          input: cleanInput, ...assessment, at: new Date().toISOString(), reviews: [],
+        }
+        set((s) => ({ feasibilityReports: [report, ...s.feasibilityReports] }))
+        get().audit(`Feasibility assessment generated for “${project.name}” (${report.overall}/100 — advisory only)`)
+        const mentorId = project.mentorId
+        if (mentorId && mentorId !== cu.id) get().notify(mentorId, { type: 'expert', text: `Feasibility report ready for review: ${project.name} (${report.overall}/100)`, link: `/project/${projectId}` })
+        return { ok: true, message: 'Feasibility report generated — it is advisory until an expert or admin reviews it.', id: report.id }
+      },
+      reviewFeasibility: (reportId, decision, note) => {
+        const cu = get().currentUser
+        if (!cu || (cu.role !== 'admin' && cu.role !== 'faculty')) {
+          return { ok: false, message: 'Only faculty or admins can review feasibility assessments' }
+        }
+        const report = get().feasibilityReports.find((r) => r.id === reportId)
+        if (!report) return { ok: false, message: 'Report not found' }
+        if (report.proposedBy === cu.id) return { ok: false, message: 'You cannot review your own feasibility assessment' }
+        const safeNote = sanitizeMultiline(note, 1000)
+        if (safeNote.length < 10) return { ok: false, message: 'Add a short review note explaining your decision' }
+        set((s) => ({
+          feasibilityReports: s.feasibilityReports.map((r) => (r.id === reportId
+            ? { ...r, reviews: [...r.reviews, { reviewerId: cu.id, reviewerName: cu.name, decision, note: safeNote, at: `${nowStamp()} · ${timeNow()}` }] }
+            : r)),
+        }))
+        const project = get().projects.find((p) => p.id === report.projectId)
+        get().notify(report.proposedBy, {
+          type: 'expert',
+          text: `Feasibility review (${decision}) on “${report.input.solutionTitle.slice(0, 48)}…”`,
+          link: project ? `/project/${project.id}` : '/my-projects',
+        })
+        get().audit(`Feasibility ${decision} by ${cu.name} for “${project?.name ?? report.projectId}”`)
+        return {
+          ok: true,
+          message: decision === 'endorsed'
+            ? 'Review recorded: endorsed as a starting point — the team still owns the final decision'
+            : 'Review recorded and shared with the team',
+        }
+      },
+
+      /* ── innovation marketplace ── */
+      applyToChallenge: ({ problemId, kind, orgName, message, proposalTitle, proposalSummary, budget, timeline }) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to contact the challenge owner' }
+        if (cu.role === 'admin') return { ok: false, message: 'Admins review applications; they cannot apply' }
+        const problem = get().problems.find((p) => p.id === problemId)
+        if (!problem) return { ok: false, message: 'Challenge not found' }
+        const approved = !problem.hiddenFromDiscover && !problem.mergedInto && !problem.emergency &&
+          ['Matched', 'In Progress', 'Expert Review', 'Validating', 'Solved'].includes(problem.status)
+        if (!approved) return { ok: false, message: 'This challenge is not open in the marketplace yet' }
+        const safeMessage = sanitizeMultiline(message, 2000)
+        if (safeMessage.length < 20) return { ok: false, message: 'Write at least 20 characters about how you can help' }
+        const existing = get().applications.find((a) => a.problemId === problemId && a.userId === cu.id && ['pending', 'accepted'].includes(a.status))
+        if (existing) return { ok: false, message: 'You already have an active application for this challenge' }
+        if (kind === 'proposal') {
+          if (!proposalTitle || sanitizeText(proposalTitle, 140).length < 6) return { ok: false, message: 'Add a proposal title' }
+          if (!proposalSummary || sanitizeMultiline(proposalSummary, 2000).length < 40) return { ok: false, message: 'Describe the proposed solution in at least 40 characters' }
+        }
+        const application: MarketplaceApplication = {
+          id: uid('app'), problemId, userId: cu.id,
+          orgName: sanitizeText(orgName || cu.institution || cu.title || ROLE_LABEL[cu.role], 120),
+          role: cu.role, kind, message: safeMessage,
+          proposalTitle: proposalTitle ? sanitizeText(proposalTitle, 140) : undefined,
+          proposalSummary: proposalSummary ? sanitizeMultiline(proposalSummary, 2000) : undefined,
+          budget: budget ? sanitizeText(budget, 60) : undefined,
+          timeline: timeline ? sanitizeText(timeline, 60) : undefined,
+          status: 'pending', at: `${nowStamp()} · ${timeNow()}`,
+        }
+        set((s) => ({ applications: [application, ...s.applications] }))
+        get().users.filter((u) => u.role === 'admin').forEach((a) =>
+          get().notify(a.id, { type: 'match', text: `New ${kind} from ${application.orgName} for “${problem.title.slice(0, 48)}…”`, link: '/marketplace' }))
+        get().notify(problem.reporterId, { type: 'match', text: `${application.orgName} expressed ${kind} in your challenge “${problem.title.slice(0, 48)}…”`, link: `/problem/${problem.id}` })
+        get().audit(`${kind} submitted by ${application.orgName} for “${problem.title.slice(0, 40)}…”`)
+        return { ok: true, message: 'Application submitted — admins will review it and update your partnership status.', id: application.id }
+      },
+      decideApplication: (id, status, note) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return { ok: false, message: 'Only admins can manage applications' }
+        const app = get().applications.find((a) => a.id === id)
+        if (!app) return { ok: false, message: 'Application not found' }
+        if (app.status !== 'pending') return { ok: false, message: 'This application was already decided' }
+        const safeNote = note ? sanitizeMultiline(note, 1000) : ''
+        if (status === 'declined' && safeNote.length < 10) return { ok: false, message: 'Add a short reason for the applicant' }
+        set((s) => ({
+          applications: s.applications.map((a) => (a.id === id
+            ? { ...a, status, adminNote: safeNote || undefined, decidedBy: cu.name, decidedAt: `${nowStamp()} · ${timeNow()}` }
+            : a)),
+        }))
+        const problem = get().problems.find((p) => p.id === app.problemId)
+        get().notify(app.userId, {
+          type: 'match',
+          text: `Your ${app.kind} for “${problem?.title.slice(0, 48) ?? 'a challenge'}…” was ${status}${safeNote ? `: ${safeNote.slice(0, 80)}` : ''}`,
+          link: '/marketplace',
+        })
+        get().audit(`Application ${id} ${status} by ${cu.name}`)
+        return { ok: true, message: status === 'accepted' ? 'Partnership accepted — the applicant has been notified' : 'Application declined with your note' }
+      },
+      withdrawApplication: (id) => {
+        const cu = get().currentUser
+        if (!cu) return
+        const app = get().applications.find((a) => a.id === id)
+        if (!app || app.userId !== cu.id || app.status !== 'pending') return
+        set((s) => ({
+          applications: s.applications.map((a) => (a.id === id ? { ...a, status: 'withdrawn' as ApplicationStatus } : a)),
+        }))
+        get().audit(`Application ${id} withdrawn by the applicant`)
+        get().setToast('Application withdrawn', 'success')
+      },
+
+      /* ── disaster response ── */
+      updateEmergencyStatus: (problemId, status) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to update an emergency status' }
+        const problem = get().problems.find((p) => p.id === problemId)
+        if (!problem?.emergency) return { ok: false, message: 'This is not an emergency report' }
+        const assigned = get().emergencyAssignments.some((a) => a.problemId === problemId && a.userId === cu.id)
+        if (cu.role !== 'admin' && problem.reporterId !== cu.id && !assigned) {
+          return { ok: false, message: 'Only the reporter, an assigned responder or an admin can update this status' }
+        }
+        set((s) => ({
+          problems: s.problems.map((p) => (p.id === problemId && p.emergency
+            ? { ...p, emergency: { ...p.emergency, status, updatedAt: new Date().toISOString() } }
+            : p)),
+        }))
+        if (cu.id !== problem.reporterId) get().notify(problem.reporterId, { type: 'system', text: `Emergency status updated: ${status} — ${problem.title.slice(0, 42)}…`, link: '/emergency' })
+        get().audit(`Emergency status → ${status} for “${problem.title.slice(0, 40)}…”`)
+        return { ok: true, message: `Status updated to ${status}` }
+      },
+      offerEmergencyHelp: ({ problemId, kind, details }) => {
+        const cu = get().currentUser
+        if (!cu) return { ok: false, message: 'Sign in to offer help' }
+        const safe = sanitizeMultiline(details, 1000)
+        if (safe.length < 10) return { ok: false, message: 'Describe what you can offer in at least 10 characters' }
+        if (problemId) {
+          const problem = get().problems.find((p) => p.id === problemId)
+          if (!problem?.emergency) return { ok: false, message: 'Incident not found' }
+        }
+        const offer: EmergencyOffer = {
+          id: uid('eo'), problemId, userId: cu.id, kind, details: safe, status: 'open', at: `${nowStamp()} · ${timeNow()}`,
+        }
+        set((s) => ({ emergencyOffers: [offer, ...s.emergencyOffers] }))
+        get().users.filter((u) => u.role === 'admin').forEach((a) =>
+          get().notify(a.id, { type: 'system', text: `Emergency ${kind} offer from ${cu.name}`, link: '/emergency' }))
+        get().audit(`Emergency ${kind} offer recorded (${problemId ?? 'general'})`)
+        return { ok: true, message: 'Offer recorded — a coordinator or admin can match it to a need.' }
+      },
+      assignResponder: (problemId, userId, role) => {
+        const cu = get().currentUser
+        if (cu?.role !== 'admin') return { ok: false, message: 'Only admins can assign response partners' }
+        const problem = get().problems.find((p) => p.id === problemId)
+        const user = get().users.find((u) => u.id === userId)
+        if (!problem?.emergency || !user) return { ok: false, message: 'Incident or responder not found' }
+        if (get().emergencyAssignments.some((a) => a.problemId === problemId && a.userId === userId)) {
+          return { ok: false, message: 'This responder is already assigned' }
+        }
+        set((s) => ({
+          emergencyAssignments: [{
+            id: uid('ea'), problemId, userId, role: role || user.title, at: `${nowStamp()} · ${timeNow()}`, assignedBy: cu.name,
+          }, ...s.emergencyAssignments],
+        }))
+        get().notify(userId, { type: 'system', text: `You were assigned to an emergency: ${problem.title.slice(0, 52)}…`, link: '/emergency' })
+        get().audit(`Emergency responder ${user.name} assigned to “${problem.title.slice(0, 40)}…”`)
+        return { ok: true, message: `${user.name} assigned — they have been notified` }
+      },
+
+      bulkRouteProblems: (ids, status) => {
+        if (!ids.length) return
+        set((s) => ({ problems: s.problems.map((p) => (ids.includes(p.id) ? { ...p, status } : p)) }))
+        ids.forEach((id) => {
+          const p = get().problems.find((x) => x.id === id)
+          if (p) get().notify(p.reporterId, { type: 'system', text: `Your problem \u201c${p.title.slice(0, 44)}\u2026\u201d is now: ${status}`, link: `/problem/${p.id}` })
+        })
+        get().audit(`Bulk update: ${ids.length} problem(s) \u2192 ${status}`)
+        get().setToast(`${ids.length} problem${ids.length === 1 ? '' : 's'} moved to ${status}`, 'success')
+      },
+      bulkAnalyzeProblems: (ids) => {
+        if (!ids.length) return
+        set((s) => ({
+          problems: s.problems.map((p) => (ids.includes(p.id) && p.ai !== 'done'
+            ? { ...p, analysis: runAiAnalysis(p, s.problems), ai: transitionAi(p.ai, 'ANALYZE') } : p)),
+        }))
+        if (get().currentUser?.role === 'admin') ids.forEach((id) => get().generateMatches(id))
+        get().setToast(`AI analysis queued for ${ids.length} problem${ids.length === 1 ? '' : 's'}`, 'success')
+      },
+      removeProblems: (ids) => {
+        const cu = get().currentUser
+        if (!cu || cu.role !== 'admin') return
+        const removed = get().problems
+          .filter((p) => ids.includes(p.id))
+          .map((p) => ({ problem: p, community: get().communities.find((c) => c.problemId === p.id) }))
+        set((s) => ({
+          problems: s.problems.filter((p) => !ids.includes(p.id)),
+          communities: s.communities.filter((c) => !ids.includes(c.problemId)),
+          recentlyRemoved: [...removed, ...s.recentlyRemoved].slice(0, 10),
+        }))
+        get().audit(`Bulk removal: ${ids.length} problem(s) archived by ${cu.name}`)
+        get().setToast(`${ids.length} problem${ids.length === 1 ? '' : 's'} archived \u2014 undo available`, 'info')
+      },
+      undoRemove: () => {
+        const last = get().recentlyRemoved
+        if (!last.length) return
+        set((s) => ({
+          problems: [...last.map((r) => r.problem), ...s.problems],
+          communities: [...last.flatMap((r) => (r.community ? [r.community] : [])), ...s.communities],
+          recentlyRemoved: [],
+        }))
+        get().setToast(`${last.length} problem${last.length === 1 ? '' : 's'} restored`, 'success')
+      },
 
       /* ── problems ── */
       addProblem: (draft) => {
         const cu = get().currentUser!
+        const title = sanitizeText(draft.title, 140)
+        const description = sanitizeMultiline(draft.description, 4000)
+        const { text: location, removed } = stripPreciseLocation(draft.location)
         const p: Problem = {
-          id: uid('p'), ...draft, reporterId: cu.id, status: 'Under Review', ai: 'pending',
-          createdAt: nowStamp(),
+          id: uid('p'),
+          trackingId: makeTrackingId(),
+          ...draft,
+          title,
+          description,
+          category: draft.category
+            ? sanitizeText(draft.category, 80)
+            : draft.emergency ? 'Disaster response' : undefined,
+          location: location || 'Location withheld',
+          existingAttempts: sanitizeMultiline(draft.existingAttempts, 2000),
+          contact: sanitizeText(draft.contact, 160),
+          reporterId: cu.id, status: 'Under Review', ai: 'pending',
+          createdAt: nowStamp(), createdAtISO: new Date().toISOString(),
+          emergency: draft.emergency ? {
+            ...draft.emergency,
+            needs: draft.emergency.needs.slice(0, 10).map((n) => sanitizeText(n, 40)),
+            safePoint: draft.emergency.safePoint ? sanitizeText(draft.emergency.safePoint, 120) : undefined,
+            updatedAt: new Date().toISOString(),
+          } : undefined,
+        }
+        if (removed) {
+          get().setToast('Precise location details were removed — only village/district is stored', 'info')
+          get().audit('Precise location stripped from a submission before storage')
         }
         const community = starterCommunity(p)
         set((s) => ({ problems: [p, ...s.problems], communities: [community, ...s.communities] }))
@@ -440,8 +1375,8 @@ export const useStore = create<State>()(
         set((s) => ({
           problems: s.problems.map((p) => {
             if (p.id !== id) return p
-            const a = runAiAnalysis(p)
-            return { ...p, analysis: a, ai: 'done' }
+            const a = runAiAnalysis(p, s.problems)
+            return { ...p, analysis: a, ai: transitionAi(p.ai, 'ANALYZE') }
           }),
         })),
       routeProblem: (id, status) => {
@@ -532,10 +1467,9 @@ export const useStore = create<State>()(
         get().setToast(`${u.name} was added to the team`)
       },
       advanceStage: (projectId) => {
-        const order: Project['stage'][] = ['Problem Definition', 'Planning', 'Development', 'Testing', 'Prototype', 'Deployment']
         const prj = get().projects.find((p) => p.id === projectId)
-        if (!prj || prj.stage === 'Deployment') return
-        const next = order[Math.min(order.indexOf(prj.stage) + 1, order.length - 1)]
+        if (!prj || !canAdvanceStage(prj.stage)) return
+        const next = nextProjectStage(prj.stage)
         set((s) => ({
           projects: s.projects.map((p) =>
             p.id === projectId ? { ...p, stage: next, stageProgress: Math.min(100, p.stageProgress + 20) } : p),
@@ -560,12 +1494,12 @@ export const useStore = create<State>()(
       },
       requestValidation: (projectId) => {
         set((s) => ({
-          projects: s.projects.map((p) => (p.id === projectId ? { ...p, validationStatus: 'Requested' } : p)),
+          projects: s.projects.map((p) => (p.id === projectId ? { ...p, validationStatus: transitionValidation(p.validationStatus as 'Pending' | 'Requested' | 'Validated', 'REQUEST') } : p)),
         }))
         const prj = get().projects.find((p) => p.id === projectId)
         const problem = get().problems.find((p) => p.id === prj?.problemId)
         if (problem) {
-          set((s) => ({ problems: s.problems.map((p) => (p.id === problem.id ? { ...p, status: 'Validating' } : p)) }))
+          set((s) => ({ problems: s.problems.map((p) => (p.id === problem.id ? { ...p, status: transitionProblem(p.status, 'REQUEST_VALIDATION') } : p)) }))
         }
         // notify domain experts + reporter
         get().users.filter((u) => u.role === 'faculty').forEach((f) =>
@@ -601,10 +1535,12 @@ export const useStore = create<State>()(
       },
       setSolutionStatus: (projectId, sol) => {
         set((s) => ({
-          projects: s.projects.map((p) => (p.id === projectId ? { ...p, solutionStatus: sol, validationStatus: 'Validated' } : p)),
+          projects: s.projects.map((p) => (p.id === projectId ? { ...p, solutionStatus: sol, validationStatus: transitionValidation(p.validationStatus as 'Pending' | 'Requested' | 'Validated', 'VALIDATE') } : p)),
           problems: s.problems.map((p) => {
             const prj = s.projects.find((x) => x.id === projectId)
-            return prj && p.id === prj.problemId ? { ...p, status: sol === 'Needs Improvement' ? 'Needs Improvement' : 'Solved' } : p
+            if (!prj || p.id !== prj.problemId) return p
+            const event = sol === 'Needs Improvement' ? 'NEEDS_IMPROVEMENT' : 'SOLVE'
+            return { ...p, status: transitionProblem(p.status, event as 'SOLVE' | 'NEEDS_IMPROVEMENT') }
           }),
         }))
         const prj = get().projects.find((p) => p.id === projectId)
@@ -619,7 +1555,7 @@ export const useStore = create<State>()(
         set((s) => ({
           projects: s.projects.map((p) =>
             p.id === projectId ? { ...p, stage: 'Development', stageProgress: Math.min(p.stageProgress, 55), improvementCount: (p.improvementCount ?? 0) + 1 } : p),
-          tasks: s.tasks.map((t) => (t.projectId === projectId && t.status === 'Review' ? { ...t, status: 'In Progress' } : t)),
+          tasks: s.tasks.map((t) => (t.projectId === projectId && t.status === 'Review' ? { ...t, status: transitionTask(t.status, 'REOPEN') } : t)),
         }))
         const prj = get().projects.find((p) => p.id === projectId)
         prj?.team.forEach((m) => get().notify(m, { type: 'task', text: `BUILD → TEST → IMPROVE loop: ${prj.name} sent back to Development`, link: `/project/${projectId}` }))
@@ -728,7 +1664,7 @@ export const useStore = create<State>()(
         })),
       markAllRead: () =>
         set((s) => ({ notifications: s.notifications.map((n) => (n.userId === s.currentUser?.id ? { ...n, read: true } : n)) })),
-      markRead: (id) => set((s) => ({ notifications: s.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)) })),
+      markRead: (id) => set((s) => ({ notifications: s.notifications.map((n) => (n.id === id ? { ...n, read: transitionNotificationRead(n.read ? 'read' : 'unread', 'MARK_READ') === 'read' } : n)) })),
       audit: (action) =>
         set((s) => ({
           auditLog: [{ id: uid('a'), at: `${nowStamp()} · ${timeNow()}`, actor: s.currentUser?.name ?? 'System', action }, ...s.auditLog],
@@ -741,18 +1677,27 @@ export const useStore = create<State>()(
         currentUser: s.currentUser, users: s.users, problems: s.problems, projects: s.projects,
         tasks: s.tasks, chat: s.chat, files: s.files, mentorNotes: s.mentorNotes, reviews: s.reviews,
         feedbacks: s.feedbacks, kgPosts: s.kgPosts, kgReplies: s.kgReplies, communities: s.communities, notifications: s.notifications,
-        auditLog: s.auditLog, milestones: s.milestones,
+        auditLog: s.auditLog, milestones: s.milestones, draft: s.draft, referrals: s.referrals,
+        consent: s.consent, grievances: s.grievances, deletionRequests: s.deletionRequests,
+        matches: s.matches, verifications: s.verifications, escalations: s.escalations, sla: s.sla,
+        feasibilityReports: s.feasibilityReports, applications: s.applications,
+        emergencyOffers: s.emergencyOffers, emergencyAssignments: s.emergencyAssignments,
       }),
       onRehydrateStorage: () => (state) => {
         if (!state) return
         state.hydrated = true
+        if (!state.sla) state.sla = DEFAULT_SLA
+        if (!state.feasibilityReports) state.feasibilityReports = []
+        if (!state.applications) state.applications = []
+        if (!state.emergencyOffers) state.emergencyOffers = []
+        if (!state.emergencyAssignments) state.emergencyAssignments = []
         // heal sessions persisted before a problem/community was added
         const healed = ensureAllCommunities(state.problems, state.communities)
         if (healed !== state.communities) state.communities = healed
         // heal stale sessions: drop removed problems, backfill missing AI analysis
         const seedIds = new Set(PROBLEMS.map((p) => p.id))
         const kept = state.problems.filter((p) => !PROBLEMS.find((sp) => sp.id === p.id && sp.hiddenFromDiscover && sp.reporterId === p.reporterId))
-        const backfilled = kept.map((p) => (p.ai === 'done' && p.analysis) || !seedIds.has(p.id) ? p : { ...p, ...runAiAnalysis(p), ai: 'done' as const })
+        const backfilled = kept.map((p) => (p.ai === 'done' && p.analysis) || !seedIds.has(p.id) ? p : { ...p, ...runAiAnalysis(p, state.problems), ai: 'done' as const })
         if (backfilled.some((p, i) => p !== kept[i])) state.problems = backfilled
         // relocate stale sessions from the old demo region to Jharkhand
         relocateToJharkhand(state as unknown as PersistedShape)

@@ -7,6 +7,7 @@ import { useStore } from '@/data/store'
 import { Sparkline } from '@/ui/common'
 import { LogoMark } from '@/ui/Logo'
 import { LANGS, useT } from '@/i18n'
+import { useSeo } from '@/ui/useSeo'
 
 const JOURNEY: { icon: string; key: string }[] = [
   { icon: '🧑‍🌾', key: 'j.problem' },
@@ -19,6 +20,7 @@ const JOURNEY: { icon: string; key: string }[] = [
 ]
 
 export default function Landing() {
+  useSeo({ title: 'Home', description: 'SahayaK connects citizens, students, experts and organisations to solve real societal problems across agriculture and healthcare.', path: '/' })
   const currentUser = useStore((s) => s.currentUser)
   const problems = useStore((s) => s.problems)
   const projects = useStore((s) => s.projects)

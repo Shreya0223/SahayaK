@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Check, Lock, MailCheck, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, Lock, MailCheck, ShieldCheck } from 'lucide-react'
 import { useStore, ROLE_LABEL, ROLE_HOME } from '@/data/store'
 import { supabase, emailRedirectTo } from '@/lib/supabase'
+import { errorMessage, withRetry } from '@/lib/net'
+import { reportError } from '@/lib/monitoring'
 import { cx } from '@/ui/common'
+import { transitionAuthMode, transitionVerify } from '@/data/machines'
 import { LogoMark } from '@/ui/Logo'
 import type { Role } from '@/data/types'
 
@@ -67,6 +70,7 @@ export default function Auth() {
   const [now, setNow] = useState(Date.now())
   const timerRef = useRef<number | null>(null)
   const [googlePicker, setGooglePicker] = useState<GooglePicker>({ open: false })
+  const [showPw, setShowPw] = useState(false)
   const [sending, setSending] = useState(false)
   const [checking, setChecking] = useState(false)
   const [linkNotice, setLinkNotice] = useState('')
@@ -98,7 +102,7 @@ export default function Auth() {
     const state = (location.state ?? {}) as { viewAs?: Role }
     if (state.viewAs) {
       setLockedRole(state.viewAs)
-      setMode('login')
+      setMode(transitionAuthMode(mode, 'TO_LOGIN'))
     }
   }, [location.state])
 
@@ -121,14 +125,20 @@ export default function Auth() {
     /* Real verification — Supabase Auth emails a 6-digit OTP to the user's inbox. */
     setVerify({ kind: 'awaiting', email: em, name: name.trim(), role, code: '', expiresAt: Date.now() + CODE_TTL_MS, via, real: true })
     setSending(true)
-    const { error } = await supabase.auth.signInWithOtp({
-      email: em,
-      options: { shouldCreateUser: true, emailRedirectTo: emailRedirectTo() },
-    })
-    setSending(false)
-    if (error) {
+    try {
+      await withRetry(async () => {
+        const { error } = await supabase.auth.signInWithOtp({
+          email: em,
+          options: { shouldCreateUser: true, emailRedirectTo: emailRedirectTo() },
+        })
+        if (error) throw error
+      }, { retries: 2 })
+    } catch (error) {
+      reportError(error, 'auth.send-otp')
       setVerify({ kind: 'none' })
-      setCodeError(`Could not send the verification email: ${error.message}`)
+      setCodeError(`Could not send the verification email: ${errorMessage(error)}`)
+    } finally {
+      setSending(false)
     }
   }
 
@@ -138,15 +148,24 @@ export default function Auth() {
     if (Date.now() > verify.expiresAt) { setCodeError('Code expired — resend a new one.'); return }
     if (verify.real) {
       setChecking(true)
-      const { error } = await supabase.auth.verifyOtp({ email: verify.email, token: submitted, type: 'email' })
-      setChecking(false)
-      if (error) { setCodeError(error.message || 'Incorrect or expired code. Check your inbox and try again.'); return }
+      try {
+        await withRetry(async () => {
+          const { error } = await supabase.auth.verifyOtp({ email: verify.email, token: submitted, type: 'email' })
+          if (error) throw error
+        }, { retries: 1 })
+      } catch (error) {
+        reportError(error, 'auth.verify-otp')
+        setCodeError(errorMessage(error, 'Incorrect or expired code. Check your inbox and try again.'))
+        return
+      } finally {
+        setChecking(false)
+      }
     } else if (submitted !== verify.code) {
       setCodeError('Incorrect code. Check the 6 digits and try again.')
       return
     }
     const v = verify
-    setVerify({ kind: 'done' })
+    setVerify({ kind: transitionVerify('awaiting', 'VERIFY_SUCCESS') as 'done' })
     if (v.via === 'login') {
       const u = login(v.email, v.name)
       if (u) go()
@@ -162,12 +181,21 @@ export default function Auth() {
     setCodeError('')
     if (verify.real) {
       setSending(true)
-      const { error } = await supabase.auth.signInWithOtp({
-        email: verify.email,
-        options: { shouldCreateUser: true, emailRedirectTo: emailRedirectTo() },
-      })
-      setSending(false)
-      if (error) { setCodeError(`Could not resend: ${error.message}`); return }
+      try {
+        await withRetry(async () => {
+          const { error } = await supabase.auth.signInWithOtp({
+            email: verify.email,
+            options: { shouldCreateUser: true, emailRedirectTo: emailRedirectTo() },
+          })
+          if (error) throw error
+        }, { retries: 2 })
+      } catch (error) {
+        reportError(error, 'auth.resend-otp')
+        setCodeError(`Could not resend: ${errorMessage(error)}`)
+        return
+      } finally {
+        setSending(false)
+      }
     }
     setVerify({ ...verify, code: verify.real ? '' : makeCode(verify.email), expiresAt: Date.now() + CODE_TTL_MS })
   }
@@ -303,7 +331,7 @@ export default function Auth() {
                 </div>
               )}
               <div className="mt-3 text-center text-xs">
-                <button className="font-semibold text-pine-700 hover:underline" onClick={() => { setVerify({ kind: 'none' }); setCodeError('') }}>← Use a different email</button>
+                <button className="font-semibold text-pine-700 hover:underline" onClick={() => { setVerify({ kind: transitionVerify('awaiting', 'RESET') as 'none' }); setCodeError('') }}>← Use a different email</button>
               </div>
             </div>
           ) : (
@@ -389,13 +417,18 @@ export default function Auth() {
                 </div>
                 <div>
                   <label className="label" htmlFor="pw">Password</label>
-                  <input id="pw" className="input" type="password" placeholder="••••••••" defaultValue="demo-access" />
+                  <div className="relative">
+                    <input id="pw" className="input pr-10" type={showPw ? 'text' : 'password'} placeholder="••••••••" defaultValue="demo-access" />
+                    <button type="button" onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 -translate-y-1/2 grid h-8 w-8 place-items-center rounded-lg text-pine-900/50 hover:text-ink" aria-label={showPw ? 'Hide password' : 'Show password'}>
+                      {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
                 </div>
                 <button type="submit" className="btn-primary w-full py-3">Sign in <ArrowRight size={15} /></button>
               </form>
               <div className="mt-3 flex justify-between text-xs">
-                <button className="font-semibold text-pine-700 hover:underline" onClick={() => setMode('forgot')}>Forgot password?</button>
-                <button className="font-semibold text-pine-700 hover:underline" onClick={() => setMode('register')}>Create an account</button>
+                <button className="font-semibold text-pine-700 hover:underline" onClick={() => setMode(transitionAuthMode(mode, 'TO_FORGOT'))}>Forgot password?</button>
+                <button className="font-semibold text-pine-700 hover:underline" onClick={() => setMode(transitionAuthMode(mode, 'TO_REGISTER'))}>Create an account</button>
               </div>
             </>
           )}
@@ -431,7 +464,7 @@ export default function Auth() {
                 <button type="submit" className="btn-primary w-full py-3">Continue <ArrowRight size={15} /></button>
               </form>
               <div className="mt-3 text-xs">
-                <button className="font-semibold text-pine-700 hover:underline" onClick={() => setMode('login')}>Already have an account? Sign in</button>
+                <button className="font-semibold text-pine-700 hover:underline" onClick={() => setMode(transitionAuthMode(mode, 'TO_LOGIN'))}>Already have an account? Sign in</button>
               </div>
             </>
           )}
@@ -454,7 +487,7 @@ export default function Auth() {
                 </form>
               )}
               <div className="mt-3 text-xs">
-                <button className="font-semibold text-pine-700 hover:underline" onClick={() => setMode('login')}>← Back to sign in</button>
+                <button className="font-semibold text-pine-700 hover:underline" onClick={() => setMode(transitionAuthMode(mode, 'TO_LOGIN'))}>← Back to sign in</button>
               </div>
             </>
           )}

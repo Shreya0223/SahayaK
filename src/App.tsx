@@ -5,12 +5,22 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useNavigate } from 'rea
 import {
   Award, Bell, ChevronDown, Compass, FilePlus2, Grid3x3, Headset, Home, LayoutDashboard,
   LogOut, MessagesSquare, MapPin, Target, Users, Eye, Layers, Briefcase, Wrench, UserRound,
+  Search, PanelLeftClose, CheckCircle2, TriangleAlert, Undo2, Gift, Store, Siren,
 } from 'lucide-react'
 import { useStore, ROLE_HOME, ROLE_LABEL } from '@/data/store'
 import { Avatar, cx } from '@/ui/common'
 import { LogoMark } from '@/ui/Logo'
+import { ScrollProgress, BackToTop } from '@/ui/ScrollWidgets'
 import PortfolioModal from '@/ui/PortfolioModal'
 import HomeDockHost from '@/ui/HomeDock'
+import Sidebar from '@/ui/Sidebar'
+import CommandPalette from '@/ui/CommandPalette'
+import ShortcutsHelp from '@/ui/ShortcutsHelp'
+import ErrorBoundary from '@/ui/ErrorBoundary'
+import { ConfirmProvider } from '@/ui/ConfirmDialog'
+import NetworkBanner from '@/ui/NetworkBanner'
+import ConsentManager, { openConsentManager } from '@/ui/ConsentManager'
+import { installGlobalErrorHandlers } from '@/lib/monitoring'
 import { LANGS, useT } from '@/i18n'
 
 import Landing from '@/pages/Landing'
@@ -27,17 +37,30 @@ import ExpertConsole from '@/pages/ExpertConsole'
 import IndustryConsole from '@/pages/IndustryConsole'
 import AdminDashboard from '@/pages/AdminDashboard'
 import KnowledgeGround from '@/pages/KnowledgeGround'
+import Marketplace from '@/pages/Marketplace'
+import Emergency from '@/pages/Emergency'
 import MyProjects from '@/pages/MyProjects'
 import Teams from '@/pages/Teams'
 import Impact from '@/pages/Impact'
 import Notifications from '@/pages/Notifications'
 import Profile from '@/pages/Profile'
 import Blueprints from '@/pages/Blueprints'
+import ChallengeMap from '@/pages/ChallengeMap'
+import Matches from '@/pages/Matches'
 import Grants from '@/pages/Grants'
 import WorkspaceHub from '@/pages/WorkspaceHub'
 import ProblemCommunityPage from '@/pages/ProblemCommunityPage'
 import VoiceHelpline from '@/pages/VoiceHelpline'
 import AiAdvisor from '@/ui/AiAdvisor'
+import CookieConsent from '@/ui/CookieConsent'
+import Analytics from '@/ui/Analytics'
+import About from '@/pages/About'
+import Contact from '@/pages/Contact'
+import Partners from '@/pages/Partners'
+import NotFound from '@/pages/NotFound'
+import SubmissionSuccess from '@/pages/SubmissionSuccess'
+import Referrals from '@/pages/Referrals'
+import Privacy from '@/pages/Privacy'
 
 const NAV = [
   { to: '/', key: 'nav.home', icon: Home },
@@ -50,10 +73,15 @@ const NAV = [
 
 const MORE_LINKS = [
   { to: '/discover', key: 'nav.discover', icon: Compass },
+  { to: '/marketplace', key: 'Marketplace', icon: Store, fallback: 'Marketplace' },
+  { to: '/map', key: 'Challenge map', icon: MapPin, fallback: 'Challenge map' },
+  { to: '/matches', key: 'Smart matching', icon: Target, fallback: 'Smart matching' },
+  { to: '/emergency', key: 'Emergency mode', icon: Siren, fallback: 'Emergency mode' },
   { to: '/knowledge', key: 'nav.knowledge', icon: MessagesSquare },
   { to: '/helpline', key: 'nav.helpline', icon: Headset, fallback: 'Voice Helpline' },
   { to: '/teams', key: 'nav.teams', icon: Users },
   { to: '/impact', key: 'nav.impact', icon: Target },
+  { to: '/referrals', key: 'nav.referrals', icon: Gift },
 ]
 
 function TopNav() {
@@ -70,6 +98,7 @@ function TopNav() {
   const [notifOpen, setNotifOpen] = useState(false)
   const [roleOpen, setRoleOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [mobileOpen, setMobileOpen] = useState(false)
   const unread = currentUser ? notifications.filter((n) => n.userId === currentUser.id && !n.read).length : 0
   const mine = currentUser ? notifications.filter((n) => n.userId === currentUser.id) : []
   const isMoreRoute = MORE_LINKS.some((l) => l.to === location.pathname) || ['/profile'].includes(location.pathname)
@@ -89,6 +118,21 @@ function TopNav() {
         <button className="hidden items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-pine-800 hover:bg-pine-100/70 md:flex">
           <MapPin size={12} /> {t('hub')}
           <ChevronDown size={12} className="opacity-50" />
+        </button>
+        <button
+          onClick={() => window.dispatchEvent(new Event('sahayak:command'))}
+          className="hidden items-center gap-2 rounded-full border border-pine-900/15 bg-paper px-3 py-1.5 text-xs font-semibold text-pine-900/45 transition hover:border-pine-400 hover:text-pine-800 sm:flex lg:hidden xl:flex"
+          aria-label="Open command palette"
+        >
+          <Search size={13} /> Search
+          <kbd className="rounded border border-pine-900/15 px-1 text-[10px]">⌘K</kbd>
+        </button>
+        <button
+          onClick={() => window.dispatchEvent(new Event('sahayak:sidebar-toggle'))}
+          className="hidden rounded-full p-2 text-pine-900/50 hover:bg-pine-100/70 hover:text-pine-800 lg:block"
+          aria-label="Toggle sidebar" title="Collapse / expand sidebar  ( [ )"
+        >
+          <PanelLeftClose size={17} />
         </button>
 
         <div className="ml-auto flex items-center gap-2">
@@ -214,10 +258,21 @@ function TopNav() {
         </div>
       </div>
 
-      {/* row 2: pill nav + More Pages */}
-      <nav className="border-t border-pine-900/5 bg-cream/80">
+      {/* row 2: pill nav + More Pages (desktop) / hamburger (mobile) */}
+      <nav className="border-t border-pine-900/5 bg-cream/80 lg:hidden">
         <div className="container-p flex items-center gap-1 py-1.5">
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {/* mobile hamburger */}
+          <button
+            onClick={() => {
+              if (currentUser) window.dispatchEvent(new Event('sahayak:sidebar-mobile'))
+              else setMobileOpen((v) => !v)
+            }}
+            className="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold text-pine-900/70 hover:bg-pine-100/70 md:hidden"
+            aria-label="Open navigation"
+          >
+            <Grid3x3 size={14} /> Menu
+          </button>
+          <div className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto md:flex">
             {NAV.map(({ to, key, icon: Icon, fallback }) => (
               <NavLink
                 key={to} to={to} end={to === '/'}
@@ -233,7 +288,7 @@ function TopNav() {
           <div className="relative shrink-0">
             <button
               onClick={() => setMoreOpen((v) => !v)}
-              className={cx('flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors',
+              className={cx('hidden shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors md:flex',
                 moreOpen || isMoreRoute ? 'bg-pine-800 text-paper shadow-card' : 'text-pine-900/70 hover:bg-pine-100/70')}
             >
               <Grid3x3 size={14} /> {t('nav.more')} <ChevronDown size={13} className={cx('transition-transform', moreOpen && 'rotate-180')} />
@@ -268,6 +323,26 @@ function TopNav() {
             )}
           </div>
         </div>
+        {!currentUser && mobileOpen && (
+          <div className="border-t border-pine-900/5 bg-cream/95 px-3 py-2 md:hidden">
+            <div className="flex flex-col gap-1">
+              {[...NAV, ...MORE_LINKS].map(({ to, key, icon: Icon, fallback }) => (
+                <NavLink
+                  key={to} to={to} end={to === '/'}
+                  onClick={() => setMobileOpen(false)}
+                  className={({ isActive }) =>
+                    cx('flex items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-semibold',
+                      isActive ? 'bg-pine-800 text-paper' : 'text-pine-900/70 hover:bg-pine-100/70')}
+                >
+                  <Icon size={14} /> {t(key) === key ? (fallback ?? key) : t(key)}
+                </NavLink>
+              ))}
+              <Link to="/about" onClick={() => setMobileOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-semibold text-pine-900/70 hover:bg-pine-100/70">About</Link>
+              <Link to="/contact" onClick={() => setMobileOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-semibold text-pine-900/70 hover:bg-pine-100/70">Contact</Link>
+              <Link to="/partners" onClick={() => setMobileOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-[13px] font-semibold text-pine-900/70 hover:bg-pine-100/70">Partners</Link>
+            </div>
+          </div>
+        )}
       </nav>
 
     </header>
@@ -275,31 +350,43 @@ function TopNav() {
 }
 
 function Shell() {
-  const toast = useStore((s) => s.toast)
-  const setToast = useStore((s) => s.setToast)
   const t = useT()
+  const location = useLocation()
   return (
-    <div className="flex min-h-screen flex-col bg-cream">
-      <TopNav />
-      <main className="flex-1">
-        <HomeDockHost>
-          <Outlet />
-        </HomeDockHost>
-      </main>
-      <footer className="border-t border-pine-900/10 bg-paper py-5">
-        <div className="container-p flex flex-wrap items-center justify-between gap-2 text-[11px] text-pine-900/45">
-          <span className="flex items-center gap-1.5 font-semibold text-pine-800"><LogoMark size={16} /> SahayaK · {t('hub')}</span>
-          <span>{t('foot.privacy')}</span>
-        </div>
-      </footer>
-      {toast && (
-        <div className="fixed bottom-5 left-1/2 z-[70] w-max max-w-[92vw] -translate-x-1/2 animate-fade-up">
-          <div className="flex items-center gap-3 rounded-full bg-pine-900 px-4 py-3 text-sm font-semibold text-paper shadow-pop">
-            <span>{toast}</span>
-            <button onClick={() => setToast(null)} className="text-paper/70 hover:text-paper" aria-label="Dismiss"><ChevronDown size={14} className="rotate-180" /></button>
+    <div className="flex min-h-screen bg-cream">
+      <a href="#main-content" className="skip-link">Skip to main content</a>
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopNav />
+        <main id="main-content" className="flex-1" tabIndex={-1}>
+          <HomeDockHost>
+            {/* Keyed so a crash on one route never sticks after navigating away. */}
+            <ErrorBoundary key={location.pathname}>
+              <Outlet />
+            </ErrorBoundary>
+          </HomeDockHost>
+        </main>
+        <footer className="border-t border-pine-900/10 bg-paper py-6">
+          <div className="container-p flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between text-[11px] text-pine-900/45">
+            <span className="flex items-center gap-1.5 font-semibold text-pine-800"><LogoMark size={16} /> SahayaK · {t('hub')}</span>
+            <nav className="flex flex-wrap gap-3 font-semibold">
+              <Link to="/about" className="hover:text-pine-800">About</Link>
+              <Link to="/discover" className="hover:text-pine-800">Explore Challenges</Link>
+              <Link to="/report" className="hover:text-pine-800">Report a Challenge</Link>
+              <Link to="/partners" className="hover:text-pine-800">Partners</Link>
+              <Link to="/contact" className="hover:text-pine-800">Contact</Link>
+              <Link to="/impact" className="hover:text-pine-800">Impact</Link>
+              <Link to="/referrals" className="hover:text-pine-800">Referrals</Link>
+              <Link to="/privacy" className="hover:text-pine-800">{t('privacy.link')}</Link>
+              <button onClick={openConsentManager} className="hover:text-pine-800">{t('privacy.choices')}</button>
+            </nav>
+            <span>{t('foot.privacy')}</span>
           </div>
-        </div>
-      )}
+        </footer>
+        <CookieConsent />
+        <ConsentManager />
+        <Analytics />
+      </div>
     </div>
   )
 }
@@ -325,6 +412,17 @@ function RequireRole({ roles, children }: { roles: string[]; children: ReactElem
 
 export default function App() {
   const [portfolioUser, setPortfolioUser] = useState<string | null>(null)
+  const lang = useStore((s) => s.lang)
+  const currentUser = useStore((s) => s.currentUser)
+  const refreshEscalations = useStore((s) => s.refreshEscalations)
+
+  useEffect(() => { installGlobalErrorHandlers() }, [])
+  // Admins get overdue challenges escalated as soon as they sign in.
+  useEffect(() => {
+    if (currentUser?.role === 'admin') refreshEscalations()
+  }, [currentUser?.id, currentUser?.role, refreshEscalations])
+  // Screen readers and translation tools need the document language to match.
+  useEffect(() => { document.documentElement.lang = lang }, [lang])
   // Account menu requests the portfolio through a custom event so the modal
   // lives above every route, including the landing and auth pages.
   useEffect(() => {
@@ -333,8 +431,13 @@ export default function App() {
     return () => window.removeEventListener('sahayak:portfolio', open)
   }, [])
   return (
-    <>
+    <ConfirmProvider>
       {portfolioUser && <PortfolioModal userId={portfolioUser} onClose={() => setPortfolioUser(null)} />}
+      <ScrollProgress />
+      <BackToTop />
+      <CommandPalette />
+      <ShortcutsHelp />
+      <NetworkBanner />
       <Routes>
         <Route path="/" element={<HomeOrLanding />} />
         <Route path="/landing" element={<Landing />} />
@@ -345,6 +448,10 @@ export default function App() {
           <Route path="/problem/:id" element={<ProblemDetail />} />
           <Route path="/community/:id" element={<ProblemCommunityPage />} />
           <Route path="/discover" element={<Discover />} />
+          <Route path="/marketplace" element={<Marketplace />} />
+          <Route path="/emergency" element={<Emergency />} />
+          <Route path="/map" element={<ChallengeMap />} />
+          <Route path="/matches" element={<RequireAuth><Matches /></RequireAuth>} />
           <Route path="/project/:id" element={<ProjectWorkspace />} />
           <Route path="/knowledge" element={<KnowledgeGround />} />
           <Route path="/helpline" element={<VoiceHelpline />} />
@@ -356,27 +463,49 @@ export default function App() {
           <Route path="/workspace" element={<RequireAuth><WorkspaceHub /></RequireAuth>} />
           <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
           <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+          <Route path="/about" element={<About />} />
+          <Route path="/contact" element={<Contact />} />
+          <Route path="/partners" element={<Partners />} />
+          <Route path="/referrals" element={<Referrals />} />
+          <Route path="/privacy" element={<Privacy />} />
+          <Route path="/submission-success/:id" element={<SubmissionSuccess />} />
+          <Route path="/404" element={<NotFound />} />
           <Route path="/student" element={<RequireRole roles={['student']}><StudentDashboard /></RequireRole>} />
           <Route path="/community" element={<RequireRole roles={['citizen', 'farmer', 'health_worker']}><CommunityDashboard /></RequireRole>} />
           <Route path="/review" element={<RequireRole roles={['faculty', 'admin']}><ExpertConsole /></RequireRole>} />
           <Route path="/industry" element={<RequireRole roles={['industry']}><IndustryConsole /></RequireRole>} />
           <Route path="/admin" element={<RequireRole roles={['admin']}><AdminDashboard /></RequireRole>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
       <ToastHost />
-    </>
+    </ConfirmProvider>
   )
 }
 
 function ToastHost() {
   const toast = useStore((s) => s.toast)
+  const tone = useStore((s) => s.toastTone)
   const setToast = useStore((s) => s.setToast)
+  const recentlyRemoved = useStore((s) => s.recentlyRemoved)
+  const undoRemove = useStore((s) => s.undoRemove)
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), tone === 'error' ? 7000 : 4500)
+    return () => clearTimeout(t)
+  }, [toast, tone, setToast])
   if (!toast) return null
   return (
-    <div className="fixed bottom-5 left-1/2 z-[70] w-max max-w-[92vw] -translate-x-1/2 animate-fade-up">
+    <div className="fixed bottom-5 left-1/2 z-[100] w-max max-w-[92vw] -translate-x-1/2 animate-fade-up" role="status" aria-live="polite">
       <div className="flex items-center gap-3 rounded-full bg-pine-900 px-4 py-3 text-sm font-semibold text-paper shadow-pop">
+        {tone === 'success' && <CheckCircle2 size={16} className="shrink-0 text-pine-200" />}
+        {tone === 'error' && <TriangleAlert size={16} className="shrink-0 text-peach-200" />}
         <span>{toast}</span>
+        {recentlyRemoved.length > 0 && tone === 'info' && toast.includes('undo') && (
+          <button onClick={undoRemove} className="flex items-center gap-1 rounded-full bg-paper/15 px-2.5 py-1 text-xs font-bold hover:bg-paper/25">
+            <Undo2 size={12} /> Undo
+          </button>
+        )}
         <button onClick={() => setToast(null)} className="text-paper/70 hover:text-paper" aria-label="Dismiss">✕</button>
       </div>
     </div>

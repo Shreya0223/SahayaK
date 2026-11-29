@@ -12,6 +12,15 @@ export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? 'https://cihviy
 export const SUPABASE_PUBLISHABLE_KEY =
   import.meta.env.VITE_SUPABASE_ANON_KEY ?? 'sb_publishable_UiHtNEAcy6_LTDb1dB0AvA_A3OlZ8Nw'
 
+/* True only when the deployment supplies its own project. Feature code that
+ * depends on server privileges (private storage, metadata writes, deletion
+ * requests) checks this and degrades honestly instead of pretending to work.
+ * The publishable anon key above is public by design; a service-role key must
+ * never appear in any VITE_* variable. */
+export const isSupabaseConfigured = Boolean(
+  import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY,
+)
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
     /* The app's session lives in the zustand store, not Supabase —

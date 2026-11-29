@@ -96,6 +96,14 @@ export function EmptyState({ icon = '🗂️', title, sub, action }: { icon?: st
   )
 }
 
+export function Skeleton({ className = '' }: { className?: string }) {
+  return (
+    <div
+      className={cx('animate-pulse rounded-xl bg-pine-900/10', className)}
+    />
+  )
+}
+
 export function Dots() {
   return (
     <span className="inline-flex items-center gap-1" aria-label="Loading">

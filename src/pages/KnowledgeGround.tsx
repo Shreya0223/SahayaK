@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Bookmark, CheckCircle2, Send, Sparkles } from 'lucide-react'
 import { useStore } from '@/data/store'
 import { Avatar, cx } from '@/ui/common'
@@ -26,7 +27,13 @@ export default function KnowledgeGround() {
   const toggleSavePost = useStore((s) => s.toggleSavePost)
 
   const [community, setCommunity] = useState<DomainId>('agri')
-  const [kind, setKind] = useState<string>('All')
+  const { search } = useLocation()
+  const [kind, setKind] = useState<string>(() => new URLSearchParams(search).get('kind') ?? 'All')
+
+  // Deep links from the sidebar (e.g. ?kind=Resource) change the filter in place.
+  useEffect(() => {
+    setKind(new URLSearchParams(search).get('kind') ?? 'All')
+  }, [search])
   const [topic, setTopic] = useState('All topics')
   const [openPost, setOpenPost] = useState<string | null>(null)
   const [reply, setReply] = useState('')

@@ -6,6 +6,8 @@ import {
 } from 'lucide-react'
 import { useStore } from '@/data/store'
 import { Avatar, cx } from '@/ui/common'
+import { useConfirm } from '@/ui/ConfirmDialog'
+import { useThrottledCallback } from '@/lib/hooks'
 
 const KIND_STYLE: Record<string, string> = {
   Update: 'bg-pine-100 text-pine-800 border-pine-700/20',
@@ -27,6 +29,9 @@ export default function ProblemCommunityPage() {
   const addCommunityPost = useStore((s) => s.addCommunityPost)
   const likeCommunityPost = useStore((s) => s.likeCommunityPost)
   const rsvpCommunityEvent = useStore((s) => s.rsvpCommunityEvent)
+  const confirm = useConfirm()
+  const likeOnce = useThrottledCallback((communityId: string, postId: string) => likeCommunityPost(communityId, postId), 600)
+  const rsvpOnce = useThrottledCallback((communityId: string, eventId: string) => rsvpCommunityEvent(communityId, eventId), 900)
 
   const [draft, setDraft] = useState('')
   const [kind, setKind] = useState<'Update' | 'Question' | 'Offer Help' | 'Result'>('Question')
@@ -83,7 +88,14 @@ export default function ProblemCommunityPage() {
                 </button>
               )}
               {currentUser && isMember && (
-                <button onClick={() => leaveCommunity(com.id)} className="btn bg-paper/10 px-4 py-2 text-xs font-bold text-paper hover:bg-paper/20">
+                <button onClick={async () => {
+                  const ok = await confirm({
+                    title: 'Leave this community?',
+                    body: `You will stop receiving updates from “${com.name}”. You can re-join any time.`,
+                    confirmLabel: 'Leave community', tone: 'danger',
+                  })
+                  if (ok) leaveCommunity(com.id)
+                }} className="btn bg-paper/10 px-4 py-2 text-xs font-bold text-paper hover:bg-paper/20">
                   ✓ Member — leave
                 </button>
               )}
@@ -172,7 +184,8 @@ export default function ProblemCommunityPage() {
                       </div>
                       <p className="mt-1.5 text-[13.5px] leading-relaxed text-pine-900/75">{p.text}</p>
                       <button
-                        onClick={() => currentUser ? likeCommunityPost(com.id, p.id) : navigate('/auth')}
+                        onClick={() => currentUser ? likeOnce(com.id, p.id) : navigate('/auth')}
+                        aria-pressed={liked} aria-label={liked ? 'Unlike post' : 'Like post'}
                         className={cx('mt-2 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors',
                           liked ? 'bg-rose-50 text-rose-600' : 'text-pine-900/45 hover:bg-pine-900/5')}
                       >
@@ -203,7 +216,7 @@ export default function ProblemCommunityPage() {
                         <Users2 size={11} /> {e.rsvps.length} going
                       </span>
                       <button
-                        onClick={() => currentUser ? rsvpCommunityEvent(com.id, e.id) : navigate('/auth')}
+                        onClick={() => currentUser ? rsvpOnce(com.id, e.id) : navigate('/auth')}
                         className={cx('rounded-full px-3 py-1 text-[11px] font-bold',
                           going ? 'bg-pine-800 text-paper' : 'bg-pine-900/5 text-pine-900/70 hover:bg-pine-900/10')}
                       >

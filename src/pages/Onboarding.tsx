@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Save } from 'lucide-react'
 import { useStore } from '@/data/store'
 import { cx } from '@/ui/common'
+import { useAutosave, readDraft } from '@/lib/hooks'
+import { minLen, required, validateFields } from '@/lib/validation'
+import type { Rule } from '@/lib/validation'
 import type { DomainId } from '@/data/types'
 
 const SKILL_OPTIONS = [
@@ -68,14 +71,58 @@ export default function Onboarding() {
     expertise: currentUser?.expertise ?? [],
     experience: currentUser?.experience ?? '',
     userType: currentUser?.userType ?? '',
+    registration: (currentUser as { registration?: string } | null)?.registration ?? '',
     consent: false,
   }))
+  const [errors, setErrors] = useState<Record<string, string>>({})
 
-  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }))
+  // Restore a half-finished onboarding from a previous visit.
+  useEffect(() => {
+    const saved = readDraft<typeof form>('onboarding')
+    if (saved?.value) setForm((f) => ({ ...saved.value, consent: false, registration: saved.value.registration ?? f.registration }))
+  }, [])
+  const { savedAt } = useAutosave('onboarding', form)
+
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => {
+    setForm((f) => ({ ...f, [k]: v }))
+    if (errors[k as string]) setErrors((x) => ({ ...x, [k as string]: '' }))
+  }
   const toggle = (k: 'skills' | 'interests' | 'expertise' | 'domains', v: any) =>
     setForm((f) => ({ ...f, [k]: f[k].includes(v) ? (f[k] as any[]).filter((x) => x !== v) : [...(f[k] as any[]), v] }))
 
+  const rulesForStep = useMemo<Record<number, Record<string, Rule[]>>>(() => {
+    const rules: Record<number, Record<string, Rule[]>> = {}
+    if (role === 'student') {
+      rules[0] = { institution: [required('Institution'), minLen(3, 'Institution')], branch: [required('Branch')], year: [required('Year')] }
+      rules[1] = { skills: [(v) => (Array.isArray(v) && v.length >= 2 ? null : 'Pick at least 2 skills')] }
+      rules[2] = { domains: [(v) => (Array.isArray(v) && v.length > 0 ? null : 'Pick at least one domain')] }
+    } else if (role === 'faculty' || role === 'industry') {
+      rules[0] = { institution: [required('Institution')], experience: [required('Experience')] }
+      rules[1] = { expertise: [(v) => (Array.isArray(v) && v.length >= 1 ? null : 'Pick at least one expertise area')] }
+    } else {
+      rules[0] = { userType: [required('User type')], location: [required('Location')] }
+      rules[1] = { domains: [(v) => (Array.isArray(v) && v.length > 0 ? null : 'Pick at least one domain')] }
+    }
+    return rules
+  }, [role])
+
+  const validateStep = (index: number) => {
+    const values: Record<string, unknown> = { ...form, domains: form.domains, skills: form.skills, expertise: form.expertise }
+    const next = validateFields(values, rulesForStep[index] ?? {})
+    setErrors(next)
+    return Object.keys(next).length === 0
+  }
+
+  const advance = () => {
+    if (!validateStep(step)) return
+    setStep((s) => s + 1)
+  }
+
   const finish = () => {
+    for (let i = 0; i < steps.length; i += 1) {
+      if (!validateStep(i)) { setStep(i); return }
+    }
+    if (!form.consent) { setErrors({ consent: 'Please accept the consent statement to continue' }); return }
     const patch: any = { institution: form.institution, location: form.location }
     if (role === 'student') {
       Object.assign(patch, {
@@ -85,7 +132,7 @@ export default function Onboarding() {
         title: `${form.branch || 'Student'}${form.year ? ` · ${form.year}` : ''}`,
       })
     } else if (role === 'faculty' || role === 'industry') {
-      Object.assign(patch, { expertise: form.expertise, experience: form.experience, domains: form.domains })
+      Object.assign(patch, { expertise: form.expertise, experience: form.experience, domains: form.domains, registration: form.registration })
     } else {
       Object.assign(patch, { userType: form.userType, domains: form.domains })
     }
@@ -102,6 +149,10 @@ export default function Onboarding() {
   const isStudent = role === 'student'
   const isExpert = role === 'faculty' || role === 'industry'
 
+  const Err = ({ k }: { k: string }) => errors[k]
+    ? <p className="mt-1 text-[11px] font-semibold text-rose-700">{errors[k]}</p>
+    : null
+
   return (
     <div className="container-p max-w-2xl py-10">
       <div className="mb-6 flex items-center gap-3">
@@ -113,6 +164,9 @@ export default function Onboarding() {
             <div key={i} className={cx('h-1.5 flex-1 rounded-full', i <= step ? 'bg-pine-800' : 'bg-pine-900/10')} />
           ))}
         </div>
+        <span className="flex shrink-0 items-center gap-1 text-[10px] font-semibold text-pine-900/40" aria-live="polite">
+          <Save size={11} /> {savedAt ? 'Saved' : 'Autosave on'}
+        </span>
       </div>
       <h1 className="text-2xl font-extrabold tracking-tight text-ink">
         {steps[step]} <span className="text-sm font-semibold text-pine-900/45">· step {step + 1} of {steps.length}</span>
@@ -129,15 +183,18 @@ export default function Onboarding() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="label">Institution</label>
-                <input className="input" value={form.institution} onChange={(e) => set('institution', e.target.value)} placeholder="e.g. BIT Mesra, Ranchi" />
+                <input className="input" value={form.institution} onChange={(e) => set('institution', e.target.value)} placeholder="e.g. BIT Mesra, Ranchi" aria-invalid={!!errors.institution} />
+                <Err k="institution" />
               </div>
               <div>
                 <label className="label">Branch / discipline</label>
-                <input className="input" value={form.branch} onChange={(e) => set('branch', e.target.value)} placeholder="e.g. CSE — AI/ML, Agriculture, Biotech…" />
+                <input className="input" value={form.branch} onChange={(e) => set('branch', e.target.value)} placeholder="e.g. CSE — AI/ML, Agriculture, Biotech…" aria-invalid={!!errors.branch} />
+                <Err k="branch" />
               </div>
               <div>
                 <label className="label">Year</label>
-                <input className="input" value={form.year} onChange={(e) => set('year', e.target.value)} placeholder="e.g. Final Year" />
+                <input className="input" value={form.year} onChange={(e) => set('year', e.target.value)} placeholder="e.g. Final Year" aria-invalid={!!errors.year} />
+                <Err k="year" />
               </div>
               <div>
                 <label className="label">Preferred project type</label>
@@ -161,11 +218,18 @@ export default function Onboarding() {
           <>
             <div>
               <label className="label">Institution / Organization</label>
-              <input className="input" value={form.institution} onChange={(e) => set('institution', e.target.value)} placeholder="e.g. Birsa Agricultural University (BAU)" />
+              <input className="input" value={form.institution} onChange={(e) => set('institution', e.target.value)} placeholder="e.g. Birsa Agricultural University (BAU)" aria-invalid={!!errors.institution} />
+              <Err k="institution" />
             </div>
             <div>
               <label className="label">Years of experience</label>
-              <input className="input" value={form.experience} onChange={(e) => set('experience', e.target.value)} placeholder="e.g. 12 years" />
+              <input className="input" value={form.experience} onChange={(e) => set('experience', e.target.value)} placeholder="e.g. 12 years" aria-invalid={!!errors.experience} />
+              <Err k="experience" />
+            </div>
+            <div>
+              <label className="label">Professional registration / credentials <span className="normal-case text-pine-900/35">(optional)</span></label>
+              <input className="input" value={form.registration} onChange={(e) => set('registration', e.target.value)} placeholder="e.g. NMC registration, ICAR accreditation" />
+              <p className="mt-1 text-[11px] text-pine-900/40">Used to route clinical or agronomy review only to verified experts.</p>
             </div>
           </>
         )}
@@ -200,6 +264,7 @@ export default function Onboarding() {
               <div>
                 <span className="label">Skills {form.skills.length > 0 && <span className="text-pine-700">· {form.skills.length} selected</span>}</span>
                 <PillPicker options={SKILL_OPTIONS} selected={form.skills} onToggle={(v) => toggle('skills', v)} max={12} />
+                <Err k="skills" />
               </div>
               <div>
                 <span className="label">Interests</span>
@@ -210,6 +275,7 @@ export default function Onboarding() {
             <div>
               <span className="label">Expertise areas</span>
               <PillPicker options={EXPERTISE_OPTIONS} selected={form.expertise} onToggle={(v) => toggle('expertise', v)} max={8} />
+              <Err k="expertise" />
             </div>
           ) : (
             <div>
@@ -256,7 +322,8 @@ export default function Onboarding() {
         )}
 
         {step === steps.length - 1 && (
-          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-pine-900/10 bg-pine-900/[0.04] p-3">
+          <>
+          <label className={cx('flex cursor-pointer items-start gap-3 rounded-xl border bg-pine-900/[0.04] p-3', errors.consent ? 'border-rose-400' : 'border-pine-900/10')}>
             <input type="checkbox" className="mt-0.5" checked={form.consent} onChange={(e) => set('consent', e.target.checked)} />
             <span className="text-xs leading-relaxed text-pine-900/70">
               I consent to SahayaK storing this profile to provide matching and collaboration features. I understand
@@ -264,14 +331,22 @@ export default function Onboarding() {
               be moderated for safety.
             </span>
           </label>
+          <Err k="consent" />
+          </>
         )}
       </div>
 
+      {Object.keys(errors).filter((k) => errors[k]).length > 0 && (
+        <p className="mt-3 text-xs font-semibold text-rose-700" role="alert">
+          Please fix the highlighted fields: {Object.values(errors).filter(Boolean)[0]}
+        </p>
+      )}
+
       <div className="mt-5 flex justify-end">
         {step < steps.length - 1 ? (
-          <button className="btn-primary" onClick={() => setStep((s) => s + 1)}>Continue <ArrowRight size={15} /></button>
+          <button className="btn-primary" onClick={advance}>Continue <ArrowRight size={15} /></button>
         ) : (
-          <button className="btn-primary px-6" disabled={!form.consent} onClick={finish}>Enter SahayaK 🌿</button>
+          <button className="btn-primary px-6" onClick={finish}>Enter SahayaK 🌿</button>
         )}
       </div>
     </div>

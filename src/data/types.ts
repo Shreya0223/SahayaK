@@ -112,7 +112,16 @@ export interface AiAnalysis {
   problemType: string
   priority: 'Medium Priority' | 'High Priority' | 'Critical Priority'
   priorityReasons: string[]
-  duplicates: { id: string; title: string; similarity: number; status: ProblemStatus }[]
+  duplicates: {
+    id: string
+    title: string
+    similarity: number
+    status: ProblemStatus
+    /** Why the engine flagged it (shared terms, category, district). */
+    reasons?: string[]
+    location?: string
+    trackingId?: string
+  }[]
   knowledgeAreas: string[]
   requiredSkills: string[]
   disciplines: string[]
@@ -126,6 +135,10 @@ export interface AiAnalysis {
 
 export interface Problem {
   id: string
+  /** Human-readable public tracker, e.g. SK-26-7F3A9C. */
+  trackingId?: string
+  /** AI/selected category within the domain (e.g. Crop Health). */
+  category?: string
   title: string
   description: string
   domain: DomainId
@@ -148,6 +161,221 @@ export interface Problem {
   sensitive?: boolean
   savedBy?: string[]
   hiddenFromDiscover?: boolean
+  /** ISO timestamp used for SLA deadlines (seed rows only have display dates). */
+  createdAtISO?: string
+  /** Present only on disaster-response reports. */
+  emergency?: EmergencyInfo
+  /** Set when an admin merged this report into another challenge. */
+  mergedInto?: string
+  /**
+   * Individual reports absorbed by a merge. Citizen identity, original
+   * tracking ID and timestamps are preserved here — a merge never discards
+   * a report or re-labels its reporter.
+   */
+  mergedReports?: {
+    problemId: string
+    trackingId?: string
+    reporterId: string
+    reporterName: string
+    location: string
+    createdAt: string
+    contact?: string
+  }[]
+}
+
+export type MatchStatus = 'suggested' | 'approved' | 'rejected' | 'interested'
+
+export type VerificationDecision = 'pending' | 'approved' | 'rejected'
+
+/** The three public accountability states for an implemented solution. */
+export type VerificationState = 'Implemented' | 'Awaiting Verification' | 'Community Verified'
+
+export interface VerificationAnswers {
+  /** Was the solution actually implemented where you live/work? */
+  implemented: 'Yes' | 'Partly' | 'No'
+  /** Does it solve the problem it was built for? */
+  solvesProblem: 'Yes' | 'Partly' | 'No'
+  /** Can people use it without extra help? */
+  easyToUse: 'Yes' | 'Partly' | 'No'
+}
+
+export interface VerificationEvidence {
+  id: string
+  name: string
+  kind: string
+  size: number
+  /** Private storage path once uploaded; absent while only kept locally. */
+  path?: string
+}
+
+export interface SolutionVerification {
+  id: string
+  projectId: string
+  problemId: string
+  userId: string
+  rating: number
+  answers: VerificationAnswers
+  comment: string
+  evidence: VerificationEvidence[]
+  status: VerificationDecision
+  at: string
+  reviewedBy?: string
+  reviewedAt?: string
+  reviewNote?: string
+}
+
+export interface SlaConfig {
+  /** Hours allowed before a first human response is expected. */
+  responseHours: number
+  /** Days allowed to resolve, by urgency. */
+  criticalDays: number
+  highDays: number
+  mediumDays: number
+  lowDays: number
+}
+
+export type EscalationStatus = 'open' | 'acknowledged' | 'resolved'
+
+export interface EscalationEvent {
+  id: string
+  at: string
+  actorId: string
+  actorName: string
+  action: string
+  note?: string
+}
+
+export interface Escalation {
+  id: string
+  problemId: string
+  reason: string
+  level: 1 | 2
+  dueAt: string
+  createdAt: string
+  status: EscalationStatus
+  assignedTo?: string
+  resolvedAt?: string
+  resolutionNote?: string
+  history: EscalationEvent[]
+}
+
+export type TechnicalReadiness = 'proven' | 'prototype' | 'research'
+
+export interface FeasibilityInput {
+  solutionTitle: string
+  summary: string
+  estimatedCost: number
+  teamSize: number
+  months: number
+  technicalReadiness: TechnicalReadiness
+  resources: string[]
+  skills: string[]
+  expectedReach: number
+  risks: string[]
+}
+
+export interface FeasibilityScores {
+  cost: number
+  resources: number
+  technical: number
+  time: number
+  impact: number
+  risk: number
+}
+
+export type FeasibilityDecision = 'endorsed' | 'concerns' | 'changes'
+
+export interface FeasibilityReview {
+  reviewerId: string
+  reviewerName: string
+  decision: FeasibilityDecision
+  note: string
+  at: string
+}
+
+export interface FeasibilityReport {
+  id: string
+  projectId: string
+  problemId: string
+  proposedBy: string
+  input: FeasibilityInput
+  scores: FeasibilityScores
+  overall: number
+  verdict: string
+  recommendations: string[]
+  riskNotes: string[]
+  at: string
+  reviews: FeasibilityReview[]
+}
+
+export type ApplicationKind = 'interest' | 'proposal' | 'collaboration'
+export type ApplicationStatus = 'pending' | 'accepted' | 'declined' | 'withdrawn'
+
+export interface MarketplaceApplication {
+  id: string
+  problemId: string
+  userId: string
+  orgName: string
+  role: Role
+  kind: ApplicationKind
+  message: string
+  proposalTitle?: string
+  proposalSummary?: string
+  budget?: string
+  timeline?: string
+  status: ApplicationStatus
+  at: string
+  adminNote?: string
+  decidedBy?: string
+  decidedAt?: string
+}
+
+export type Hazard = 'flood' | 'storm' | 'landslide' | 'fire' | 'drought' | 'other'
+export type EmergencyStatus = 'reported' | 'responding' | 'help-arrived' | 'closed'
+
+export interface EmergencyInfo {
+  hazard: Hazard
+  severity: 'critical' | 'high' | 'medium'
+  peopleAtRisk: number
+  needs: string[]
+  status: EmergencyStatus
+  /** Coarse landmark/village only; exact addresses are stripped like any location. */
+  safePoint?: string
+  updatedAt: string
+}
+
+export interface EmergencyOffer {
+  id: string
+  problemId?: string
+  userId: string
+  kind: 'volunteer' | 'resources' | 'transport' | 'medical' | 'shelter' | 'coordination'
+  details: string
+  status: 'open' | 'assigned' | 'fulfilled'
+  at: string
+}
+
+export interface EmergencyAssignment {
+  id: string
+  problemId: string
+  userId: string
+  role: string
+  at: string
+  assignedBy: string
+}
+
+export interface ExpertMatch {
+  id: string
+  problemId: string
+  userId: string
+  score: number
+  reasons: string[]
+  roleFit: string
+  status: MatchStatus
+  createdAt: string
+  reviewedBy?: string
+  reviewedAt?: string
+  interestNote?: string
+  interestedAt?: string
 }
 
 export interface Task {

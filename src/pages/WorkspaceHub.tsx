@@ -1,12 +1,14 @@
-import { Navigate } from 'react-router-dom'
+import { Navigate, useLocation } from 'react-router-dom'
 import { useStore } from '@/data/store'
 
 export default function WorkspaceHub() {
   const currentUser = useStore((s) => s.currentUser)
   const projects = useStore((s) => s.projects)
+  const { search } = useLocation()
 
   const mine = currentUser ? projects.find((p) => p.team.includes(currentUser.id) || p.mentorId === currentUser.id) : undefined
-  if (mine) return <Navigate to={`/project/${mine.id}`} replace />
+  // Keep deep links like ?tab=Tasks working after the redirect.
+  if (mine) return <Navigate to={`/project/${mine.id}${search}`} replace />
 
   return (
     <div className="container-p py-16 text-center">

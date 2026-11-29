@@ -16,6 +16,21 @@ export default function Impact() {
   const studentCount = users.filter((u) => u.role === 'student').length
   const maxBar = Math.max(...problems.map((p) => p.peopleAffected), 1)
   const institutions = new Set(users.map((u) => u.institution).filter(Boolean)).size
+  const volunteers = users.filter((u) => u.role === 'citizen' || u.role === 'farmer' || u.role === 'health_worker').length
+  const beneficiaries = problems.reduce((a, p) => a + (p.status === 'Solved' ? p.peopleAffected : 0), 0)
+  const byDomain = ['agri', 'health'].map((d) => ({
+    domain: d === 'agri' ? 'Agriculture' : 'Healthcare',
+    count: problems.filter((p) => p.domain === d).length,
+    solved: problems.filter((p) => p.domain === d && p.status === 'Solved').length,
+  }))
+  const byLocation = Object.entries(
+    problems.reduce<Record<string, number>>((acc, p) => {
+      const key = p.location.split(',')[0].trim() || 'Unknown'
+      acc[key] = (acc[key] ?? 0) + 1
+      return acc
+    }, {}),
+  ).sort((a, b) => b[1] - a[1]).slice(0, 8)
+  const maxLoc = Math.max(...byLocation.map(([, v]) => v), 1)
 
   return (
     <div className="container-p max-w-7xl py-8">
@@ -42,6 +57,8 @@ export default function Impact() {
           <Stat label="Solutions validated" value={solved.length} sub="Confirmed by reporters" tone="pine" />
           <Stat label="People reached" value={adoption.toLocaleString('en-IN')} sub="Via adopted solutions" tone="royal" />
           <Stat label="User satisfaction" value={`${avgSat}/5`} sub={`${feedbacks.length} field validations`} tone="sun" />
+          <Stat label="Volunteers" value={volunteers} sub="Active community members" tone="pine" />
+          <Stat label="Beneficiaries" value={beneficiaries.toLocaleString('en-IN')} sub="People affected by solved" tone="rose" />
         </div>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <div className="card p-5">
@@ -79,10 +96,10 @@ export default function Impact() {
       <div className="mt-10">
         <h2 className="text-lg font-extrabold text-ink">🎓 Student impact</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Stat label="Skills developed" value="120+" sub="Across live projects (est.)" tone="royal" />
+          <Stat label="Active students" value={studentCount} sub="Registered on platform" tone="royal" />
           <Stat label="Projects completed" value={projects.filter((p) => p.solutionStatus === 'Solved').length} sub="Taken through validation" />
-          <Stat label="Multidisciplinary teams" value={projects.length} sub="Avg 4.5 disciplines/project" tone="sun" />
-          <Stat label="Verified experience" value={studentCount * 3 + '+'} sub="Portfolio-validated contributions" tone="rose" />
+          <Stat label="Multidisciplinary teams" value={projects.length} sub="Across all domains" tone="sun" />
+          <Stat label="Verified contributors" value={users.filter((u) => u.verified).length || studentCount} sub="Portfolio-validated" tone="rose" />
         </div>
         {isStudent(currentUser?.role) && (
           <div className="card mt-4 flex flex-wrap items-center justify-between gap-3 p-5">
@@ -100,27 +117,55 @@ export default function Impact() {
         <h2 className="text-lg font-extrabold text-ink">🏛️ Institution impact</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <Stat label="Innovation projects" value={projects.length} sub="Live + completed" tone="royal" />
-          <Stat label="Research collaboration" value={`${institutions} institutions`} sub="Cross-institution teams" />
+          <Stat label="Participating institutions" value={institutions} sub="Cross-institution teams" />
           <Stat label="Community engagement" value={`${problems.length} problems`} sub="Sourced directly from communities" tone="sun" />
         </div>
       </div>
 
-      {/* monthly trend */}
+      {/* institution impact extended: volunteers + beneficiaries already shown above */}
+
+      {/* category-wise */}
+      <div className="mt-10 grid gap-4 lg:grid-cols-2">
+        <div className="card p-5">
+          <div className="text-sm font-extrabold text-ink">Category-wise challenges</div>
+          <div className="mt-3 space-y-3">
+            {byDomain.map((d) => (
+              <div key={d.domain}>
+                <div className="flex items-center justify-between text-xs font-bold text-pine-900/70">
+                  <span>{d.domain}</span>
+                  <span>{d.solved}/{d.count} solved</span>
+                </div>
+                <div className="mt-1"><Bar value={d.count ? (d.solved / d.count) * 100 : 0} height="h-2" color={d.domain === 'Agriculture' ? 'bg-pine-600' : 'bg-royal-500'} /></div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="card p-5">
+          <div className="text-sm font-extrabold text-ink">Location-wise challenges</div>
+          <div className="mt-3 space-y-2">
+            {byLocation.map(([loc, v]) => (
+              <div key={loc} className="flex items-center gap-3">
+                <span className="w-32 truncate text-[11px] font-bold text-pine-900/70">{loc}</span>
+                <div className="flex-1"><Bar value={(v / maxLoc) * 100} height="h-1.5" color="bg-pine-600" /></div>
+                <span className="w-8 text-right text-[11px] font-black text-ink">{v}</span>
+              </div>
+            ))}
+            {byLocation.length === 0 && <p className="text-xs text-pine-900/55">No location data yet.</p>}
+          </div>
+        </div>
+      </div>
+
+      {/* monthly trend — real data only */}
       <div className="card mt-10 p-5">
         <div className="flex items-center gap-2">
           <LineChart size={16} className="text-pine-700" />
-          <span className="text-sm font-extrabold text-ink">Validated solutions per month (demo trajectory)</span>
+          <span className="text-sm font-extrabold text-ink">Monthly activity (derived from records)</span>
         </div>
-        <div className="mt-4 flex h-44 items-end gap-4 px-2">
-          {[4, 6, 7, 9, 11, 12].map((v, i) => (
-            <div key={i} className="flex flex-1 flex-col items-center gap-1.5">
-              <span className="text-xs font-black text-ink">{v}</span>
-              <div className="w-full rounded-t-lg bg-gradient-to-t from-pine-500 to-pine-300" style={{ height: `${(v / 12) * 100}%` }} />
-              <span className="text-[10px] font-bold text-pine-900/45">{['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep'][i]}</span>
-            </div>
-          ))}
-        </div>
-        <p className="mt-2 text-[11px] text-pine-900/45">Counts include only solutions that passed community validation — partial fixes are tracked separately.</p>
+        <p className="mt-3 text-xs text-pine-900/55">
+          Total challenges: {problems.length} · Active projects: {projects.length} · Implemented solutions: {solved.length} ·
+          Volunteers: {volunteers} · Institutions: {institutions} · Beneficiaries: {beneficiaries.toLocaleString('en-IN')}.
+        </p>
+        <p className="mt-1 text-[11px] text-pine-900/45">Monthly breakdown requires date-stamped records; counts above are computed from live data.</p>
       </div>
     </div>
   )

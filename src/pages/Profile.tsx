@@ -4,6 +4,9 @@ import { useStore, ROLE_LABEL } from '@/data/store'
 import { deriveCredentials, credentialStats } from '@/data/credentials'
 import type { Credential } from '@/data/credentials'
 import { Avatar, RoleBadge, cx } from '@/ui/common'
+import { VerifiedBadge } from '@/ui/VerifiedBadge'
+import { openConsentManager } from '@/ui/ConsentManager'
+import { Link } from 'react-router-dom'
 
 const SKILL_OPTIONS = [
   'Python', 'Machine Learning', 'Image Classification', 'Data Analysis', 'Flutter', 'React',
@@ -88,7 +91,7 @@ export default function Profile() {
             {me.email && <p className="text-xs text-pine-900/45">{me.email}{me.emailVerified && ' · ✓ verified'}</p>}
             <div className="mt-2 flex flex-wrap gap-1.5">
               <RoleBadge role={me.role} />
-              {me.verified && <span className="chip bg-pine-100 text-pine-800">✔ Verified</span>}
+              {me.verified && <VerifiedBadge status="verified" kind={me.role === 'faculty' ? 'expert' : 'account'} />}
               {me.expertise?.slice(0, 3).map((e) => <span key={e} className="chip bg-royal-50 text-royal-800">{e}</span>)}
             </div>
           </div>
@@ -100,6 +103,19 @@ export default function Profile() {
               <Trash2 size={13} /> Remove photo
             </button>
           )}
+        </div>
+      </div>
+
+      <div className="card mt-4 flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-2 text-sm font-extrabold text-ink"><ShieldCheck size={15} className="text-pine-700" /> Privacy & data</h2>
+          <p className="mt-0.5 text-xs text-pine-900/60">
+            Only your village/district is stored. Contact details stay private to admins and your active team.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-secondary px-3 py-1.5 text-xs" onClick={openConsentManager}>Privacy choices</button>
+          <Link to="/privacy" className="btn-secondary px-3 py-1.5 text-xs">Data rights & deletion</Link>
         </div>
       </div>
 

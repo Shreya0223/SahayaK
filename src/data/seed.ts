@@ -201,7 +201,7 @@ export const CHAT: ChatMessage[] = [
   { id: 'c3', projectId: 'prj1', authorId: 'u_s2', text: 'Training v2 tonight. v1 confused early-stage with nutrient deficiency — adding those negatives to the set.', at: '27 Aug, 19:05' },
   { id: 'c4', projectId: 'prj1', authorId: 'u_f1', text: 'Reminder: the advisory must always show a "confirm with local KVK expert" step for positive detections. AI screens — humans confirm. 🌾', at: '28 Aug, 09:30' },
   { id: 'c5', projectId: 'prj1', authorId: 'u_s4', text: 'LoRa node prototype logs photos + temp/RH. Schematic in files — Kabir requests review before PCB order.', at: '29 Aug, 16:22' },
-  { id: 'c6', projectId: 'prj1', authorId: 'u_s5', text: 'Draft farmer flow ready — 3 taps max, big icons, Hindi voice note playback. Feedback welcome in Mentor Feedback tab.', at: '30 Aug, 12:00' },
+  { id: 'c6', projectId: 'prj1', authorId: 'u_s5', text: 'Draft farmer flow ready — 3 taps max, big icons, Hindi voice note playback. Feedback welcome in the Validation tab.', at: '30 Aug, 12:00' },
   { id: 'c7', projectId: 'prj1', authorId: 'u_s2', text: 'v2: 89% val accuracy. Main errors are low-light images. Suggest adding flash guidance for farmers.', at: '2 Sep, 21:14' },
   { id: 'c8', projectId: 'prj1', authorId: 'u_s1', text: 'Good idea — Devika is adding a photo guide. Field test with 10 farmers planned mid-Oct.', at: '3 Sep, 08:47' },
 
@@ -273,7 +273,7 @@ export const KG_REPLIES: KgReply[] = [
 export const NOTIFICATIONS: Notification[] = [
   { id: 'nt1', userId: 'u_s2', type: 'match', text: '92% skill match — Post-harvest tomato cold storage (Dhanbad) needs your ML + data skills', at: '1 hr ago', read: false, link: '/problem/p2' },
   { id: 'nt2', userId: 'u_s2', type: 'deadline', text: 'Task due in 11 days: “Build CNN classifier v2” — Smart Crop Disease Early Detection', at: 'Today', read: false, link: '/project/prj1' },
-  { id: 'nt3', userId: 'u_s2', type: 'expert', text: 'Dr. Sunanda Deshpande flagged a dataset bias in prj1 — see Mentor Feedback', at: 'Yesterday', read: false, link: '/project/prj1' },
+  { id: 'nt3', userId: 'u_s2', type: 'expert', text: 'Dr. Sunanda Deshpande flagged a dataset bias in prj1 — see Validation → Mentor feedback', at: 'Yesterday', read: false, link: '/project/prj1' },
   { id: 'nt4', userId: 'u_s2', type: 'kg', text: 'Dr. Rohan Kumar replied to your Knowledge Ground question', at: '2 days ago', read: true, link: '/knowledge' },
   { id: 'nt5', userId: 'u_s2', type: 'milestone', text: 'Prototype milestone is 70% complete — field testing coming up', at: '3 days ago', read: true, link: '/project/prj1' },
   { id: 'nt6', userId: 'u_s8', type: 'validation', text: 'Expert review requested for EquipCare — Dr. Suresh Mane will evaluate', at: '4 days ago', read: true, link: '/project/prj3' },
