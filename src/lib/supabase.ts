@@ -23,14 +23,19 @@ export const isSupabaseConfigured = Boolean(
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
-    /* The app's session lives in the zustand store, not Supabase —
-       we only use Supabase for the OTP handshake. Keep it out of localStorage. */
-    persistSession: false,
-    autoRefreshToken: false,
-    detectSessionInUrl: false,
+    /* Supabase now also backs Google OAuth, so the session must persist and be
+       restored on load (and OAuth redirects must be detected in the URL). */
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
   },
 })
 
 /* Where Supabase email links (confirm / magic-link) should land, on any host —
  * works unchanged on localhost, Vercel preview URLs and the production domain. */
 export const emailRedirectTo = () => `${window.location.origin}/auth`
+
+/* Where Supabase OAuth (Google) should redirect back to, on any host. Configurable
+ * via VITE_AUTH_REDIRECT_URL so deployments can point at a dedicated callback. */
+export const authRedirectTo = () =>
+  import.meta.env.VITE_AUTH_REDIRECT_URL ?? `${window.location.origin}`

@@ -5,6 +5,8 @@ interface ImportMetaEnv {
   readonly VITE_SUPABASE_URL?: string
   /** Supabase publishable (anon) key — sb_publishable_… or legacy anon JWT */
   readonly VITE_SUPABASE_ANON_KEY?: string
+  /** Optional override for the Supabase OAuth (Google) redirect URL. */
+  readonly VITE_AUTH_REDIRECT_URL?: string
 }
 
 interface ImportMeta {

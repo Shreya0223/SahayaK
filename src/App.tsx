@@ -5,9 +5,10 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useNavigate } from 'rea
 import {
   Award, Bell, ChevronDown, Compass, FilePlus2, Grid3x3, Headset, Home, LayoutDashboard,
   LogOut, MessagesSquare, MapPin, Target, Users, Eye, Layers, Briefcase, Wrench, UserRound,
-  Search, PanelLeftClose, CheckCircle2, TriangleAlert, Undo2, Gift, Store, Siren,
+  Search, PanelLeftClose, CheckCircle2, TriangleAlert, Undo2, Gift, Store, Siren, Loader2,
 } from 'lucide-react'
 import { useStore, ROLE_HOME, ROLE_LABEL } from '@/data/store'
+import { useAuth } from '@/lib/auth'
 import { Avatar, cx } from '@/ui/common'
 import { LogoMark } from '@/ui/Logo'
 import { ScrollProgress, BackToTop } from '@/ui/ScrollWidgets'
@@ -25,6 +26,7 @@ import { LANGS, useT } from '@/i18n'
 
 import Landing from '@/pages/Landing'
 import Auth from '@/pages/Auth'
+import Login from '@/pages/Login'
 import HomePage from '@/pages/Home'
 import Onboarding from '@/pages/Onboarding'
 import ReportProblem from '@/pages/ReportProblem'
@@ -90,6 +92,7 @@ function TopNav() {
   const markAllRead = useStore((s) => s.markAllRead)
   const markRead = useStore((s) => s.markRead)
   const logout = useStore((s) => s.logout)
+  const { signOut: authSignOut } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const t = useT()
@@ -241,7 +244,7 @@ function TopNav() {
                     <div className="p-2">
                       <button
                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-bold text-rose-700 hover:bg-rose-50"
-                        onClick={() => { logout(); setRoleOpen(false); navigate('/') }}
+                        onClick={() => { void authSignOut(); logout(); setRoleOpen(false); navigate('/') }}
                       >
                         <LogOut size={15} /> {t('auth.signout')}
                       </button>
@@ -251,7 +254,7 @@ function TopNav() {
               )}
             </div>
           ) : (
-            <Link to="/auth" className="flex items-center gap-1.5 rounded-full bg-pine-800 px-4 py-2 text-[13px] font-bold text-paper shadow-card transition hover:bg-pine-900">
+            <Link to="/login" className="flex items-center gap-1.5 rounded-full bg-pine-800 px-4 py-2 text-[13px] font-bold text-paper shadow-card transition hover:bg-pine-900">
               <UserRound size={14} /> Login
             </Link>
           )}
@@ -397,15 +400,31 @@ function HomeOrLanding() {
   return currentUser ? <HomePage /> : <Landing />
 }
 
+/* Quiet hold while the Supabase session is restored, so guarded routes never flash blank. */
+function RouteLoader() {
+  return (
+    <div className="grid min-h-[60vh] place-items-center px-4" role="status" aria-live="polite">
+      <div className="flex flex-col items-center gap-3 text-pine-900/50">
+        <Loader2 size={26} className="animate-spin text-pine-700" aria-hidden />
+        <span className="text-xs font-semibold">Checking your session…</span>
+      </div>
+    </div>
+  )
+}
+
 function RequireAuth({ children }: { children: ReactElement }) {
   const currentUser = useStore((s) => s.currentUser)
-  if (!currentUser) return <Navigate to="/auth" replace />
+  const { loading: authLoading } = useAuth()
+  if (authLoading) return <RouteLoader />
+  if (!currentUser) return <Navigate to="/login" replace />
   return children
 }
 
 function RequireRole({ roles, children }: { roles: string[]; children: ReactElement }) {
   const currentUser = useStore((s) => s.currentUser)
-  if (!currentUser) return <Navigate to="/auth" replace />
+  const { loading: authLoading } = useAuth()
+  if (authLoading) return <RouteLoader />
+  if (!currentUser) return <Navigate to="/login" replace />
   if (!roles.includes(currentUser.role)) return <Navigate to={ROLE_HOME[currentUser.role]} replace />
   return children
 }
@@ -442,6 +461,7 @@ export default function App() {
         <Route path="/" element={<HomeOrLanding />} />
         <Route path="/landing" element={<Landing />} />
         <Route path="/auth" element={<Auth />} />
+        <Route path="/login" element={<Login />} />
         <Route element={<Shell />}>
           <Route path="/onboarding" element={<RequireAuth><Onboarding /></RequireAuth>} />
           <Route path="/report" element={<ReportProblem />} />

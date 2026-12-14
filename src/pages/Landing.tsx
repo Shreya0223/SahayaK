@@ -55,7 +55,7 @@ export default function Landing() {
             </div>
             {currentUser
               ? <Link to="/student" className="btn-primary">My Dashboard</Link>
-              : <Link to="/auth" className="btn-primary">Sign in</Link>}
+              : <Link to="/login" className="btn-primary">Sign in</Link>}
           </div>
         </div>
       </header>
