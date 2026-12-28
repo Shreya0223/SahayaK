@@ -1,8 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
-import { supabase, authRedirectTo } from './supabase'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { supabase, authRedirectTo, isSupabaseConfigured } from './supabase'
 import { useStore } from '@/data/store'
+import { fetchServerProfile } from '@/services/profile'
+import { PROFILE_GC_MS, PROFILE_STALE_MS, clearUserCache, profileQueryKey } from './queryClient'
+import { clearUploadUserCache } from './uploads'
 
 interface AuthContextValue {
   user: User | null
@@ -17,35 +21,13 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null)
+  const queryClient = useQueryClient()
   const [session, setSession] = useState<Session | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [sessionResolved, setSessionResolved] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  const syncedUserIdRef = useRef<string | null>(null)
-
-  const syncStore = (nextSession: Session | null) => {
-    const supaUser = nextSession?.user ?? null
-    if (supaUser) {
-      if (syncedUserIdRef.current === supaUser.id) return
-      syncedUserIdRef.current = supaUser.id
-      const email = supaUser.email ?? ''
-      const name =
-        (supaUser.user_metadata?.full_name as string | undefined) ??
-        (supaUser.user_metadata?.name as string | undefined) ??
-        (email ? email.split('@')[0] : 'Google User')
-      const u = useStore.getState().login(email, name)
-      if (u) {
-        useStore.setState((s) => ({
-          currentUser: s.currentUser ? { ...s.currentUser, emailVerified: true, provider: 'google' } : s.currentUser,
-          users: s.users.map((x) => (x.id === u.id ? { ...x, emailVerified: true, provider: 'google' as const } : x)),
-        }))
-      }
-    } else if (syncedUserIdRef.current !== null) {
-      syncedUserIdRef.current = null
-      useStore.getState().logout()
-    }
-  }
+  /* Fingerprint of the server profile currently synced into the store. */
+  const syncedProfile = useRef<string | null>(null)
+  const user = session?.user ?? null
 
   useEffect(() => {
     const params = new URLSearchParams(
@@ -61,18 +43,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!mounted) return
       setSession(nextSession)
-      setUser(nextSession?.user ?? null)
-      setLoading(false)
-      syncStore(nextSession)
     })
 
-    supabase.auth.getSession().then(({ data, error: sessErr }) => {
+    void supabase.auth.getSession().then(({ data, error: sessErr }) => {
       if (!mounted) return
       if (sessErr) setError(sessErr.message)
       setSession(data.session)
-      setUser(data.session?.user ?? null)
-      setLoading(false)
-      syncStore(data.session)
+      setSessionResolved(true)
     })
 
     return () => {
@@ -80,6 +57,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       subscription.unsubscribe()
     }
   }, [])
+
+  /* Profile is cached per user id. On focus or reconnect TanStack Query refetches it in the
+     background, and the result below updates the store only when something changed. */
+  const profileQuery = useQuery({
+    queryKey: profileQueryKey(user?.id ?? 'anonymous'),
+    queryFn: () => fetchServerProfile(user!),
+    enabled: Boolean(user) && isSupabaseConfigured,
+    staleTime: PROFILE_STALE_MS,
+    gcTime: PROFILE_GC_MS,
+  })
+
+  useEffect(() => {
+    if (!sessionResolved) return
+    if (!user) {
+      /* Only clear a server-backed session. Demo users have no Supabase session. */
+      if (syncedProfile.current !== null) {
+        syncedProfile.current = null
+        useStore.getState().logout()
+        clearUserCache(queryClient)
+      }
+      return
+    }
+    if (!isSupabaseConfigured || profileQuery.isPending) return
+
+    const profile = profileQuery.data
+    if (profile) {
+      const fingerprint = [
+        profile.id, profile.name, profile.role, profile.verified, profile.onboarded,
+        profile.location, profile.email ?? '',
+      ].join('|')
+      if (syncedProfile.current !== fingerprint) {
+        syncedProfile.current = fingerprint
+        useStore.getState().setServerUser(profile)
+        /* Account switch: drop every cached entry that belongs to another user. */
+        clearUserCache(queryClient, profile.id)
+      }
+      return
+    }
+
+    /* Profile is missing or unreadable: never keep a half-valid server session. */
+    if (syncedProfile.current !== user.id) {
+      syncedProfile.current = user.id
+      try { void supabase.auth.signOut() } catch { /* local state is cleared below */ }
+      useStore.getState().logout()
+      clearUserCache(queryClient)
+    }
+  }, [sessionResolved, user, profileQuery.isPending, profileQuery.data, queryClient])
+
+  const loading = !sessionResolved || (Boolean(user) && isSupabaseConfigured && profileQuery.isPending)
 
   const signInWithGoogle = async () => {
     setError(null)
@@ -100,11 +126,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await supabase.auth.signOut()
     } catch {
-      // ignore
+      // The local session is cleared below even if the network call fails.
     }
+    syncedProfile.current = null
+    clearUploadUserCache()
     useStore.getState().logout()
-    syncedUserIdRef.current = null
-    setUser(null)
+    queryClient.clear()
     setSession(null)
   }
 

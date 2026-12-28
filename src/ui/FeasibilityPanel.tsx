@@ -88,9 +88,9 @@ export default function FeasibilityPanel({ project }: { project: Project }) {
     }, 450)
   }
 
-  const review = (decision: FeasibilityDecision) => {
+  const review = async (decision: FeasibilityDecision) => {
     if (!latest) return
-    const res = reviewFeasibility(latest.id, decision, note)
+    const res = await reviewFeasibility(latest.id, decision, note)
     useStore.getState().setToast(res.message, res.ok ? 'success' : 'error')
     if (res.ok) setNote('')
   }
@@ -217,14 +217,14 @@ export default function FeasibilityPanel({ project }: { project: Project }) {
         <div className="card p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/40">Feasibility report</div>
+              <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/40">Feasibility report</div>
               <h3 className="mt-1 text-lg font-extrabold text-ink">{latest.input.solutionTitle}</h3>
               <p className="text-[11px] text-pine-900/50">
                 {inr.format(latest.input.estimatedCost)} · {latest.input.months} month(s) · {latest.input.teamSize} people · {latest.input.technicalReadiness}
               </p>
             </div>
             <div className="text-right">
-              <div className="text-3xl font-black tabular-nums text-pine-800">{latest.overall}<span className="text-sm text-pine-900/40">/100</span></div>
+              <div className="text-3xl font-extrabold tabular-nums text-pine-800">{latest.overall}<span className="text-sm text-pine-900/40">/100</span></div>
               <div className="text-[10px] font-bold text-pine-900/50">advisory score</div>
             </div>
           </div>
@@ -250,13 +250,13 @@ export default function FeasibilityPanel({ project }: { project: Project }) {
 
           <div className="mt-5 grid gap-4 md:grid-cols-2">
             <div>
-              <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/40">Recommendations</div>
+              <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/40">Recommendations</div>
               <ul className="mt-1.5 space-y-1.5 text-[12px] leading-relaxed text-pine-900/70">
                 {latest.recommendations.map((r) => <li key={r}>• {r}</li>)}
               </ul>
             </div>
             <div>
-              <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/40">Risk notes</div>
+              <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/40">Risk notes</div>
               {latest.riskNotes.length === 0
                 ? <p className="mt-1.5 text-[12px] text-pine-900/55">No risks recorded — add the real ones and re-assess.</p>
                 : (
@@ -285,7 +285,7 @@ export default function FeasibilityPanel({ project }: { project: Project }) {
 
           {/* expert review */}
           <div className="mt-5 border-t border-pine-900/10 pt-4">
-            <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/40">Human review</div>
+            <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/40">Human review</div>
             <div className="mt-2 space-y-2">
               {latest.reviews.length === 0 && <p className="text-[12px] text-pine-900/50">No expert review yet — this assessment is an AI draft only.</p>}
               {latest.reviews.map((r) => (
@@ -313,9 +313,9 @@ export default function FeasibilityPanel({ project }: { project: Project }) {
                 <textarea id="fz-review-note" rows={2} className="input mt-1 w-full text-xs" value={note}
                   onChange={(e) => setNote(e.target.value)} placeholder="What did you verify? What risk or cost looks wrong?" />
                 <div className="mt-1.5 flex flex-wrap gap-2">
-                  <button className="btn-primary text-[11px]" onClick={() => review('endorsed')}>Endorse as a starting point</button>
-                  <button className="btn-secondary text-[11px]" onClick={() => review('concerns')}>Record concerns</button>
-                  <button className="btn-ghost text-[11px]" onClick={() => review('changes')}>Require changes</button>
+                  <button className="btn-primary text-[11px]" onClick={() => void review('endorsed')}>Endorse as a starting point</button>
+                  <button className="btn-secondary text-[11px]" onClick={() => void review('concerns')}>Record concerns</button>
+                  <button className="btn-ghost text-[11px]" onClick={() => void review('changes')}>Require changes</button>
                 </div>
               </div>
             )}

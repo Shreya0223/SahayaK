@@ -25,7 +25,7 @@ export default function AccountabilityReview() {
   useEffect(() => { setDraftSla(sla) }, [sla])
   useEffect(() => {
     // Scan once when an admin opens the dashboard; duplicates are prevented in the store.
-    refreshEscalations()
+    void refreshEscalations()
   }, [refreshEscalations])
 
   const openEscalations = useMemo(
@@ -38,9 +38,9 @@ export default function AccountabilityReview() {
 
   const daysLate = (dueAt: string) => Math.max(1, Math.ceil((Date.now() - Date.parse(dueAt)) / 86400000))
 
-  const review = (id: string, decision: VerificationDecision) => {
+  const review = async (id: string, decision: VerificationDecision) => {
     if (decision === 'pending') return
-    const res = reviewVerification(id, decision, notes[id])
+    const res = await reviewVerification(id, decision, notes[id])
     useStore.getState().setToast(res.message, res.ok ? 'success' : 'error')
     if (res.ok) setNotes((n) => ({ ...n, [id]: '' }))
   }
@@ -92,7 +92,7 @@ export default function AccountabilityReview() {
             </button>
             <button
               className="btn-secondary px-2 py-1.5 text-[11px]"
-              onClick={() => refreshEscalations()}
+              onClick={() => void refreshEscalations()}
               aria-label="Scan for overdue challenges now"
             >
               <RefreshCw size={12} />
@@ -133,7 +133,7 @@ export default function AccountabilityReview() {
 
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {e.status === 'open' && (
-                  <button className="btn-secondary text-[11px]" onClick={() => acknowledgeEscalation(e.id)}>
+                  <button className="btn-secondary text-[11px]" onClick={() => void acknowledgeEscalation(e.id)}>
                     <ShieldCheck size={12} /> Acknowledge
                   </button>
                 )}
@@ -149,13 +149,13 @@ export default function AccountabilityReview() {
                 <button
                   className="btn-ghost text-[11px]"
                   disabled={!reassignTo[e.id]}
-                  onClick={() => reassignEscalation(e.id, reassignTo[e.id], notes[e.id])}
+                  onClick={() => void reassignEscalation(e.id, reassignTo[e.id], notes[e.id])}
                 >
                   Assign
                 </button>
                 <button
                   className="btn-ghost text-[11px]"
-                  onClick={() => resolveEscalation(e.id, notes[e.id] || 'Resolved by administrator')}
+                  onClick={() => void resolveEscalation(e.id, notes[e.id] || 'Resolved by administrator')}
                 >
                   <CheckCircle2 size={12} /> Resolve
                 </button>
@@ -221,10 +221,10 @@ export default function AccountabilityReview() {
                   placeholder="What evidence did you check? Required when rejecting."
                 />
                 <div className="mt-1.5 flex flex-wrap gap-2">
-                  <button className="btn-primary text-[11px]" onClick={() => review(v.id, 'approved')}>
+                  <button className="btn-primary text-[11px]" onClick={() => void review(v.id, 'approved')}>
                     <CheckCircle2 size={12} /> Approve
                   </button>
-                  <button className="btn-ghost text-[11px]" onClick={() => review(v.id, 'rejected')}>
+                  <button className="btn-ghost text-[11px]" onClick={() => void review(v.id, 'rejected')}>
                     <XCircle size={12} /> Reject with reason
                   </button>
                 </div>

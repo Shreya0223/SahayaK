@@ -100,7 +100,7 @@ export default function DataTable<T>({
                 </th>
               )}
               {columns.map((c) => (
-                <th key={c.key} scope="col" className={cx('whitespace-nowrap px-3 py-2.5 text-[11px] font-black uppercase tracking-wide text-pine-900/50', c.className)}>
+                <th key={c.key} scope="col" className={cx('whitespace-nowrap px-3 py-2.5 text-[11px] font-extrabold uppercase tracking-wide text-pine-900/50', c.className)}>
                   {c.sortValue !== undefined || c.render === undefined ? (
                     <button className="inline-flex items-center gap-1 hover:text-pine-800" onClick={() => toggleSort(c.key)}>
                       {c.header}
@@ -109,7 +109,7 @@ export default function DataTable<T>({
                   ) : c.header}
                 </th>
               ))}
-              {rowActions && <th scope="col" className="px-3 py-2.5 text-right text-[11px] font-black uppercase tracking-wide text-pine-900/50">Actions</th>}
+              {rowActions && <th scope="col" className="px-3 py-2.5 text-right text-[11px] font-extrabold uppercase tracking-wide text-pine-900/50">Actions</th>}
             </tr>
           </thead>
           <tbody>

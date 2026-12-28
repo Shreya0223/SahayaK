@@ -43,8 +43,8 @@ export default function CommunityDashboard() {
           <div className="text-xs font-bold uppercase tracking-widest text-pine-700">
             {isFarmer ? '🌾 Farmer dashboard' : me?.role === 'health_worker' ? '🏥 Healthcare dashboard' : '👤 Community dashboard'}
           </div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Namaste, {me?.name.split(' ')[0]}</h1>
-          <p className="mt-1 text-sm text-pine-900/55">{me?.location} · Track your problems from report to validated solution.</p>
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Namaste, {me?.name.split(' ')[0]}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-pine-900/55">{me?.location} · Track your problems from report to validated solution.</p>
         </div>
         <Link to="/report" className="btn-primary"><FilePlus2 size={15} /> Report a new problem</Link>
       </div>

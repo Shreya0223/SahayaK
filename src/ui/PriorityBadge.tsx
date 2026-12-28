@@ -28,7 +28,7 @@ export function PriorityBadge({ priority, withIcon = true, className }: {
   const { label, chip, Icon } = META[p]
   return (
     <span className={cx('chip gap-1', chip, className)} title={`${label} priority`}>
-      {withIcon && <Icon size={11} aria-hidden />}
+      {withIcon && <Icon size={12} aria-hidden />}
       {label}
     </span>
   )
@@ -50,7 +50,7 @@ export function PrioritySelect({ value, onChange, label = 'Priority' }: {
         <button
           key={p} type="button" role="radio" aria-checked={value === p}
           onClick={() => onChange(p)}
-          className={cx('chip border px-2.5 py-1.5 transition',
+          className={cx('chip min-h-[36px] border px-2.5 transition',
             value === p ? 'border-pine-800 bg-pine-800 text-paper' : 'border-pine-900/15 bg-paper text-pine-900/65 hover:border-pine-400')}
         >
           <span className={cx('h-1.5 w-1.5 rounded-full', META[p].dot)} /> {META[p].label}

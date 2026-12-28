@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css'
 import { ArrowRight, Layers, Lock, MapPin, RotateCcw, Search } from 'lucide-react'
 import { useStore } from '@/data/store'
 import { DISTRICTS, coarsePoint, districtName } from '@/lib/geo'
+import { escapeHtml } from '@/lib/security'
 import { SectionHeading, Stat, cx } from '@/ui/common'
 import type { DomainId, Problem, ProblemStatus } from '@/data/types'
 
@@ -48,10 +49,6 @@ function priorityKey(p: Problem): string {
 
 function categoryOf(p: Problem): string {
   return p.category ?? p.analysis?.category ?? 'Other'
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string))
 }
 
 export default function ChallengeMap() {
@@ -175,8 +172,8 @@ export default function ChallengeMap() {
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-navy">
             <MapPin size={13} /> Geographic intelligence
           </div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Challenge heatmap</h1>
-          <p className="mt-1 max-w-2xl text-sm text-pine-900/55">
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Challenge heatmap</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-pine-900/55">
             Reported challenges by district, category and priority. Markers are district-level only — never a reporter's exact location.
           </p>
         </div>
@@ -236,13 +233,13 @@ export default function ChallengeMap() {
 
           {/* legend */}
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] text-pine-900/60">
-            <span className="font-black uppercase tracking-wide text-pine-900/40">Category</span>
+            <span className="font-extrabold uppercase tracking-wide text-pine-900/40">Category</span>
             {categories.slice(0, 7).map((c) => (
               <span key={c} className="inline-flex items-center gap-1">
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: colorFor(c, c) }} /> {c}
               </span>
             ))}
-            <span className="font-black uppercase tracking-wide text-pine-900/40">Priority</span>
+            <span className="font-extrabold uppercase tracking-wide text-pine-900/40">Priority</span>
             {Object.entries(PRIORITY).map(([k, v]) => (
               <span key={k} className="inline-flex items-center gap-1">
                 <span className="rounded-full border-2 border-pine-800/60" style={{ width: v.radius, height: v.radius }} /> {v.label}
@@ -278,7 +275,7 @@ export default function ChallengeMap() {
 
           {selected && (
             <div className="card border-pine-300 p-4">
-              <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/40">Selected challenge</div>
+              <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/40">Selected challenge</div>
               <div className="mt-1 text-sm font-extrabold leading-snug text-ink">{selected.title}</div>
               <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
                 <span className="chip bg-pine-900/5 text-pine-900/60">{categoryOf(selected)}</span>

@@ -1,10 +1,12 @@
 import { useRef } from 'react'
 import { FileText, Film, Image as ImageIcon, Paperclip, RotateCcw, Trash2, UploadCloud } from 'lucide-react'
 import { errorMessage } from '@/lib/net'
+import { isSupabaseConfigured } from '@/lib/supabase'
 import {
-  UploadUnavailableError, formatBytes, previewDataUrl, uploadAttachment, validateFile,
+  UploadUnavailableError, currentUploaderId, formatBytes, insertProblemMedia, previewDataUrl,
+  uploadAttachment, validateFile,
 } from '@/lib/uploads'
-import type { UploadKind } from '@/lib/uploads'
+import type { MediaMetadataRow, UploadKind } from '@/lib/uploads'
 import { cx } from './common'
 
 export interface PickedAttachment {
@@ -92,7 +94,7 @@ export default function AttachmentField({ items, onChange, onError }: {
             return (
               <li key={item.id} className="flex items-start gap-3 rounded-xl border border-pine-900/10 bg-paper p-2.5">
                 {item.preview ? (
-                  <img src={item.preview} alt={`Preview of ${item.name}`} className="h-12 w-12 shrink-0 rounded-lg object-cover ring-1 ring-pine-900/10" />
+                  <img src={item.preview} alt={`Preview of ${item.name}`} loading="lazy" decoding="async" className="h-12 w-12 shrink-0 rounded-lg object-cover ring-1 ring-pine-900/10" />
                 ) : (
                   <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-pine-900/5 text-pine-700"><Icon size={18} /></span>
                 )}
@@ -136,19 +138,33 @@ export default function AttachmentField({ items, onChange, onError }: {
   )
 }
 
-/** Uploads ready attachments to private storage after the problem exists. */
+/**
+ * Uploads ready attachments to private storage after the problem exists.
+ * The uploader is looked up once and all metadata rows are written in one request.
+ */
 export async function uploadAttachments(
   items: PickedAttachment[],
   problemId: string,
   update: (id: string, patch: Partial<PickedAttachment>) => void,
 ) {
-  for (const item of items.filter((i) => i.status === 'ready')) {
+  const ready = items.filter((i) => i.status === 'ready')
+  if (!ready.length) return
+  /* Resolve the signed-in user once for the whole batch instead of once per file. */
+  const uploaderId = isSupabaseConfigured ? (await currentUploaderId()) ?? undefined : undefined
+  const rows: MediaMetadataRow[] = []
+  const uploadedIds: string[] = []
+
+  for (const item of ready) {
     update(item.id, { status: 'uploading', progress: 0, error: undefined })
     try {
       const res = await uploadAttachment({
-        file: item.file, problemId,
+        file: item.file, problemId, userId: uploaderId, skipMetadata: true,
         onProgress: (pct) => update(item.id, { progress: pct }),
       })
+      if (res.metadata) {
+        rows.push(res.metadata)
+        uploadedIds.push(item.id)
+      }
       update(item.id, { status: 'uploaded', progress: 100, path: res.path })
     } catch (error) {
       const unavailable = error instanceof UploadUnavailableError
@@ -157,6 +173,13 @@ export async function uploadAttachments(
         error: unavailable ? undefined : errorMessage(error, 'Upload failed'),
       })
     }
+  }
+
+  if (!rows.length) return
+  const { error } = await insertProblemMedia(rows)
+  if (error) {
+    /* The files are in storage but their records were not saved: tell the user so they can retry. */
+    for (const id of uploadedIds) update(id, { status: 'failed', error })
   }
 }
 

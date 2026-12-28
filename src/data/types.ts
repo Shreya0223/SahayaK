@@ -339,6 +339,8 @@ export interface EmergencyInfo {
   peopleAtRisk: number
   needs: string[]
   status: EmergencyStatus
+  /** Set by the server/staff once the report has been confirmed. */
+  verified?: boolean
   /** Coarse landmark/village only; exact addresses are stripped like any location. */
   safePoint?: string
   updatedAt: string

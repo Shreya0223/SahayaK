@@ -25,7 +25,7 @@ export default function About() {
     <div className="container-p max-w-5xl py-10">
       <Breadcrumbs items={[{ label: 'About' }]} />
       <section className="mt-6">
-        <h1 className="font-display text-4xl font-extrabold tracking-tight text-pine-900">About SahayaK</h1>
+        <h1 className="font-display text-2xl font-extrabold leading-tight tracking-tight text-pine-900 sm:text-3xl">About SahayaK</h1>
         <p className="mt-3 max-w-3xl text-[15px] leading-relaxed text-pine-900/65">
           SahayaK is an AI-powered societal challenge crowdsourcing and collaborative problem-solving platform connecting
           citizens, universities, students, NGOs, government organisations and industry partners. It does not collect complaints —

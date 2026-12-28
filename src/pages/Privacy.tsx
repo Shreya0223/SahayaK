@@ -89,7 +89,7 @@ export default function Privacy() {
       <span className="chip border border-pine-700/20 bg-pine-100 px-3 py-1.5 text-pine-800">
         <ShieldCheck size={12} /> Trust centre · policy v{POLICY_VERSION}
       </span>
-      <h1 className="mt-4 font-display text-3xl font-extrabold tracking-tight text-pine-900 sm:text-4xl">Privacy, trust & your data rights</h1>
+      <h1 className="mt-4 font-display text-2xl font-extrabold leading-tight tracking-tight text-pine-900 sm:text-3xl">Privacy, trust & your data rights</h1>
       <p className="mt-2 max-w-3xl text-sm leading-relaxed text-pine-900/65">
         SahayaK connects real communities with students and experts. That only works if people trust how their
         information is handled. This page explains exactly what we store, what we never store, and how to exercise
@@ -171,7 +171,7 @@ export default function Privacy() {
         <div className="card p-4">
           {!currentUser ? (
             <p className="text-sm text-pine-900/60">
-              <Link to="/auth" className="link">Sign in</Link> to file a grievance so we can update you on its outcome.
+              <Link to="/login" className="link">Sign in</Link> to file a grievance so we can update you on its outcome.
             </p>
           ) : (
             <form onSubmit={(e) => { e.preventDefault(); void fileGrievance() }} className="space-y-4">
@@ -230,7 +230,7 @@ export default function Privacy() {
 
           {myGrievances.length > 0 && (
             <div className="mt-5 border-t border-pine-900/10 pt-3">
-              <h3 className="text-xs font-black uppercase tracking-wide text-pine-900/50">Your previous reports</h3>
+              <h3 className="text-xs font-extrabold uppercase tracking-wide text-pine-900/50">Your previous reports</h3>
               <ul className="mt-2 space-y-2">
                 {myGrievances.slice(0, 5).map((g) => (
                   <li key={g.id} className="flex flex-wrap items-start justify-between gap-2 rounded-xl bg-pine-900/[0.03] px-3 py-2">
@@ -254,7 +254,7 @@ export default function Privacy() {
         <SectionHeading icon="🗑️" title="Delete your data" sub="A verified request removes your account, profile, contact details and personal drafts within 30 days." />
         <div id="delete-heading" className="card p-4">
           {!currentUser ? (
-            <p className="text-sm text-pine-900/60"><Link to="/auth" className="link">Sign in</Link> to request deletion.</p>
+            <p className="text-sm text-pine-900/60"><Link to="/login" className="link">Sign in</Link> to request deletion.</p>
           ) : pendingDeletion ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-3">

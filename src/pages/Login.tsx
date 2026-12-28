@@ -57,7 +57,7 @@ export default function Login() {
               📍 Ranchi Rural Hub
             </span>
 
-            <h1 className="mt-6 font-display text-3xl font-black leading-[1.05] tracking-tight sm:text-4xl lg:text-5xl">
+            <h1 className="mt-6 font-display text-3xl font-extrabold leading-[1.08] tracking-tight sm:text-4xl lg:text-5xl">
               A real problem.
               <br />
               <span className="text-pine-300">The right knowledge.</span>
@@ -80,8 +80,8 @@ export default function Login() {
             </ul>
 
             <p className="mt-8 border-l-2 border-pine-300/40 pl-4 text-sm italic text-paper/70">
-              «Students contribute the technology, research and prototypes — qualified experts validate every
-              domain decision.»
+              “Students contribute the technology, research and prototypes — qualified experts validate every
+              domain decision.”
             </p>
 
             <div className="mt-8 flex items-center gap-2 text-xs text-paper/55">

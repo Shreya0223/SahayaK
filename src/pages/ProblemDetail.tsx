@@ -38,7 +38,7 @@ function Pipeline() {
         ))}
       </div>
       <p className="mt-3 text-xs font-semibold text-pine-900/55">
-        «The problem determines the required skills — not simply the student's branch.»
+        “The problem determines the required skills — not simply the student's branch.”
       </p>
     </div>
   )
@@ -71,7 +71,7 @@ function ProblemCommunityCard({ problemId }: { problemId: string }) {
   return (
     <div className="card overflow-hidden">
       <div className="bg-gradient-to-r from-pine-800 to-royal-700 px-5 py-4 text-paper">
-        <div className="text-[10px] font-black uppercase tracking-widest text-paper/60">Problem community</div>
+        <div className="text-[10px] font-extrabold uppercase tracking-widest text-paper/60">Problem community</div>
         <div className="mt-0.5 font-display text-base font-extrabold">{community.name}</div>
         <div className="mt-1 flex items-center gap-2 text-[11px] text-paper/70">
           <Users2 size={12} /> {community.memberIds.length} members · {community.posts.length} posts · {community.events.length} events
@@ -104,7 +104,7 @@ function ProblemCommunityCard({ problemId }: { problemId: string }) {
             <>
               <button
                 className="btn-primary flex-1 justify-center"
-                onClick={() => currentUser ? joinCommunity(community.id) : navigate('/auth')}
+                onClick={() => currentUser ? joinCommunity(community.id) : navigate('/login')}
               >
                 + Join community
               </button>
@@ -150,7 +150,9 @@ export default function ProblemDetail() {
   const isStudent = currentUser?.role === 'student'
   const isAdmin = currentUser?.role === 'admin'
   const isReporter = currentUser?.id === problem?.reporterId
-  const canSeeSensitive = currentUser && ['health_worker', 'faculty', 'admin'].includes(currentUser.role)
+  const isTeamMember = !!currentUser && !!existingProject && existingProject.team.includes(currentUser.id)
+  const isMentor = !!currentUser && existingProject?.mentorId === currentUser.id
+  const canSeeContact = !!currentUser && (isAdmin || isReporter || isTeamMember || isMentor)
 
   const matches = useMemo(
     () => problem?.analysis ? matchPeople(problem.analysis.requiredSkills, problem.domain, existingProject?.team ?? []) : [],
@@ -159,13 +161,23 @@ export default function ProblemDetail() {
 
   if (!problem) return <div className="container-p py-16 text-center text-pine-900/55">Problem not found.</div>
 
+  if (problem.sensitive && !currentUser) {
+    return (
+      <div className="container-p max-w-xl py-16 text-center">
+        <h1 className="text-2xl font-extrabold tracking-tight text-ink">This healthcare challenge is access-controlled</h1>
+        <p className="mt-2 text-sm text-pine-900/55">Sign in to view its details.</p>
+        <Link to="/login" className="btn-primary mt-4 inline-flex">Sign in</Link>
+      </div>
+    )
+  }
+
   const saved = problem.savedBy?.includes(currentUser?.id ?? '')
 
   const togglePick = (uid2: string) =>
     setPicked((p) => (p.includes(uid2) ? p.filter((x) => x !== uid2) : [...p, uid2]))
 
   const buildTeam = () => {
-    if (!currentUser) { navigate('/auth'); return }
+    if (!currentUser) { navigate('/login'); return }
     const team = picked.length ? picked : matches.slice(0, 4).map((m) => m.user.id)
     const name = projectName.trim() || `Project ${problem.title.split('—')[0].split(':')[0].slice(0, 36)}`
     const prj = createProject(problem.id, name, Array.from(new Set([currentUser.id, ...team])))
@@ -198,7 +210,7 @@ export default function ProblemDetail() {
             )}
             {problem.sensitive && <span className="chip bg-periwinkle text-navy">🔒 Access-controlled</span>}
           </div>
-          <h1 className="mt-3 text-2xl font-black leading-snug tracking-tight text-ink sm:text-3xl">{problem.title}</h1>
+          <h1 className="mt-3 text-2xl font-extrabold leading-snug tracking-tight text-ink sm:text-3xl">{problem.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-pine-900/55">
             <span>📍 {problem.location}</span>
             <span>👥 {problem.peopleAffected.toLocaleString('en-IN')} people affected</span>
@@ -458,9 +470,9 @@ export default function ProblemDetail() {
               </div>
             )}
             <div className="mt-3 border-t border-pine-900/5 pt-3 text-xs text-pine-900/55">
-              {problem.sensitive && !canSeeSensitive
-                ? '🔒 Contact details restricted — shared with validated teams and experts only (healthcare privacy).'
-                : `Contact shared with validated teams only: ${problem.contact}`}
+              {canSeeContact
+                ? `Contact shared with the assigned team and administrators: ${problem.contact}`
+                : '🔒 Contact is shared only with the assigned team and administrators.'}
             </div>
           </div>
 

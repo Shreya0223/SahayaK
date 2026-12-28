@@ -50,7 +50,7 @@ export default function VoiceHelpline() {
             <Headset size={30} />
           </span>
           <div className="min-w-0 flex-1">
-            <h1 className="font-display text-3xl font-extrabold tracking-tight">Voice Helpline</h1>
+            <h1 className="font-display text-2xl font-extrabold leading-tight tracking-tight sm:text-3xl">Voice Helpline</h1>
             <p className="mt-1 max-w-xl text-sm leading-relaxed text-paper/70">
               Toll-free 24/7 farmer hotline. No smartphone, no typing, no internet — one call
               creates a tracked problem on SahayaK, and updates come back to you by voice.
@@ -63,7 +63,7 @@ export default function VoiceHelpline() {
           </div>
           <div className="w-full max-w-xs rounded-2xl bg-paper p-5 text-center text-ink shadow-pop sm:w-auto">
             <div className="text-[10px] font-bold uppercase tracking-widest text-pine-900/45">Call now — free</div>
-            <a href="tel:18002664242" className="mt-1 block font-display text-2xl font-black tracking-tight text-pine-900">
+            <a href="tel:18002664242" className="mt-1 block font-display text-2xl font-extrabold tracking-tight text-pine-900">
               1800-266-4242
             </a>
             <a href="tel:18002664242" className="btn-primary mt-3 w-full justify-center">

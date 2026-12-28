@@ -1,13 +1,18 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BellOff, CheckCheck } from 'lucide-react'
+import {
+  Bell, BellOff, CheckCheck, CheckCircle2, ClipboardList, Clock, Flag, FlaskConical,
+  GraduationCap, Handshake, MessageSquare, Target, Users2,
+} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { useStore } from '@/data/store'
-import { EmptyState, SectionHeading, Skeleton, cx } from '@/ui/common'
+import { EmptyState, PageHeader, Skeleton, cx } from '@/ui/common'
 import { usePageLoading, useThrottledCallback } from '@/lib/hooks'
 
-const TYPE_ICON: Record<string, string> = {
-  match: '🎯', invite: '🤝', task: '📋', deadline: '⏰', expert: '👨‍🏫',
-  kg: '💬', milestone: '🏁', validation: '🧪', solution: '✅', system: '🔔', community: '👥',
+const TYPE_ICON: Record<string, LucideIcon> = {
+  match: Target, invite: Handshake, task: ClipboardList, deadline: Clock, expert: GraduationCap,
+  kg: MessageSquare, milestone: Flag, validation: FlaskConical, solution: CheckCircle2,
+  system: Bell, community: Users2,
 }
 
 type Filter = 'all' | 'unread' | 'matches' | 'tasks'
@@ -48,22 +53,24 @@ export default function Notifications() {
 
   return (
     <div className="container-p max-w-3xl py-8">
-      <SectionHeading
-        icon="🔔" title="Notifications"
-        sub="Matches, invitations, tasks, deadlines, expert feedback, replies, milestones and validation requests"
-        action={unreadCount > 0 && (
-          <button className="btn-secondary text-xs" onClick={markAll}><CheckCheck size={14} /> Mark all read</button>
+      <PageHeader
+        icon={Bell}
+        eyebrow="Inbox"
+        title="Notifications"
+        subtitle="Matches, invitations, tasks, deadlines, expert feedback, replies, milestones and validation requests"
+        actions={unreadCount > 0 && (
+          <button className="btn-secondary text-xs" onClick={markAll}><CheckCheck size={14} aria-hidden /> Mark all read</button>
         )}
       />
 
-      <div className="mb-4 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter notifications">
+      <div className="mb-4 mt-6 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter notifications">
         {tabs.map((tab) => (
           <button
             key={tab.id} role="tab" aria-selected={filter === tab.id} onClick={() => setFilter(tab.id)}
-            className={cx('chip border px-3 py-1.5 transition',
-              filter === tab.id ? 'border-pine-800 bg-pine-800 text-paper' : 'border-pine-900/15 bg-paper text-pine-900/60 hover:border-pine-400')}
+            className={cx('chip min-h-[36px] border px-3 transition-colors',
+              filter === tab.id ? 'border-pine-800 bg-pine-800 text-paper' : 'border-pine-900/15 bg-paper text-pine-900/65 hover:border-pine-400')}
           >
-            {tab.label} <span className="opacity-70">{tab.count}</span>
+            {tab.label} <span className="tabular-nums opacity-70">{tab.count}</span>
           </button>
         ))}
       </div>
@@ -78,26 +85,34 @@ export default function Notifications() {
           ))}
         </div>
       ) : shown.length === 0 ? (
-        <EmptyState icon={unreadCount > 0 ? '✅' : '🔔'} title={filter === 'unread' ? 'You are all caught up' : 'Nothing here yet'}
+        <EmptyState
+          icon={unreadCount > 0 ? <CheckCheck size={24} /> : <BellOff size={24} />}
+          title={filter === 'unread' ? 'You are all caught up' : 'Nothing here yet'}
           sub={filter === 'unread'
             ? 'New matches, review requests and community replies will appear here.'
             : 'When a problem matches your skills or a team needs you, you will see it here.'}
-          action={filter !== 'all' ? <button className="btn-secondary" onClick={() => setFilter('all')}><BellOff size={14} /> Show all</button> : undefined} />
+          action={filter !== 'all' ? <button className="btn-secondary" onClick={() => setFilter('all')}><BellOff size={14} aria-hidden /> Show all</button> : undefined}
+        />
       ) : (
         <div className="card divide-y divide-pine-900/5">
-          {shown.map((n) => (
-            <Link
-              key={n.id} to={n.link ?? '#'} onClick={() => markRead(n.id)}
-              className={cx('flex items-start gap-3 px-5 py-4 transition hover:bg-pine-900/[0.04]', !n.read && 'bg-pine-50/50')}
-            >
-              <span className="text-lg" aria-hidden>{TYPE_ICON[n.type] ?? '🔔'}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium leading-snug text-ink">{n.text}</span>
-                <span className="mt-0.5 block text-[11px] text-pine-900/45">{n.at}</span>
-              </span>
-              {!n.read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-pine-600" aria-label="Unread" />}
-            </Link>
-          ))}
+          {shown.map((n) => {
+            const Icon = TYPE_ICON[n.type] ?? Bell
+            return (
+              <Link
+                key={n.id} to={n.link ?? '#'} onClick={() => markRead(n.id)}
+                className={cx('flex items-start gap-3 px-5 py-4 transition-colors hover:bg-pine-900/[0.04]', !n.read && 'bg-pine-50/50')}
+              >
+                <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-pine-50 text-pine-700">
+                  <Icon size={16} aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium leading-snug text-ink">{n.text}</span>
+                  <span className="mt-0.5 block text-xs text-pine-900/50">{n.at}</span>
+                </span>
+                {!n.read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-pine-600" aria-label="Unread" />}
+              </Link>
+            )
+          })}
         </div>
       )}
     </div>

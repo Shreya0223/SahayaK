@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Copy, Gift, Mail, Share2, Sparkles, Users2 } from 'lucide-react'
+import { Check, Clock, Copy, Gift, Mail, Share2, Sparkles, Users2 } from 'lucide-react'
 import { useStore } from '@/data/store'
-import { EmptyState, SectionHeading, Stat, cx } from '@/ui/common'
+import { EmptyState, PageHeader, Stat, cx } from '@/ui/common'
 import { email as emailRule, required, validateFields } from '@/lib/validation'
 import { useThrottledCallback } from '@/lib/hooks'
 import { useSeo } from '@/ui/useSeo'
@@ -26,7 +26,7 @@ export default function Referrals() {
 
   const code = currentUser ? `SAHAYAK-${currentUser.id.replace(/[^a-z0-9]/gi, '').slice(-6).toUpperCase()}` : ''
   const link = currentUser
-    ? `${window.location.origin}/auth?ref=${encodeURIComponent(code)}`
+    ? `${window.location.origin}/login?ref=${encodeURIComponent(code)}`
     : ''
 
   const copy = async (text: string, msg: string) => {
@@ -53,15 +53,15 @@ export default function Referrals() {
   if (!currentUser) {
     return (
       <div className="container-p max-w-3xl py-8">
-        <EmptyState icon="🎁" title="Sign in to start referring" sub="Your referral link and credits live on your account."
-          action={<a href="/auth" className="btn-primary">Sign in</a>} />
+        <EmptyState icon={<Gift size={24} />} title="Sign in to start referring" sub="Your referral link and credits live on your account."
+          action={<a href="/login" className="btn-primary">Sign in</a>} />
       </div>
     )
   }
 
   return (
     <div className="container-p max-w-5xl py-8">
-      <SectionHeading icon="🎁" title="Referral programme" sub="Grow the circle — every verified join earns platform credits you can spend on expert review slots." />
+      <PageHeader icon={Gift} eyebrow="Referrals" title="Referral programme" subtitle="Grow the circle — every verified join earns platform credits you can spend on expert review slots." />
 
       <div className="grid gap-3 sm:grid-cols-3">
         <Stat label="Invites sent" value={mine.length} sub="Across email and link" />
@@ -74,18 +74,18 @@ export default function Referrals() {
           <h2 className="flex items-center gap-2 text-sm font-extrabold text-ink"><Share2 size={16} className="text-pine-700" /> Your referral link</h2>
           <p className="mt-1 text-xs text-pine-900/55">Anyone who signs up through this link is tracked to your account.</p>
           <div className="mt-3 flex items-center gap-2">
-            <input readOnly value={link} className="input flex-1 text-xs" aria-label="Referral link" onFocus={(e) => e.currentTarget.select()} />
-            <button className="btn-primary px-3 py-2 text-xs" onClick={() => copy(link, 'Referral link copied')}>
-              <Copy size={13} /> {copied ? 'Copied' : 'Copy'}
+            <input readOnly value={link} className="input min-w-0 flex-1 text-sm" aria-label="Referral link" onFocus={(e) => e.currentTarget.select()} />
+            <button className="btn-primary shrink-0 px-4" onClick={() => copy(link, 'Referral link copied')}>
+              <Copy size={14} aria-hidden /> {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
           <div className="mt-4 rounded-xl bg-pine-900/[0.04] p-3 text-xs text-pine-900/60">
             <div className="font-bold text-pine-800">Your code</div>
             <div className="mt-0.5 font-mono text-sm tracking-wider text-ink">{code}</div>
           </div>
-          <button className="btn-secondary mt-4 w-full text-xs"
+          <button className="btn-secondary mt-4 w-full"
             onClick={() => copy(`I'm using SahayaK to turn real community problems into working solutions — join me: ${link}`, 'Invite message copied')}>
-            <Mail size={13} /> Copy invite message
+            <Mail size={14} aria-hidden /> Copy invite message
           </button>
         </div>
 
@@ -115,7 +115,7 @@ export default function Referrals() {
       <div className="mt-8">
         <h2 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-ink"><Gift size={16} className="text-pine-700" /> Your invitations</h2>
         {mine.length === 0 ? (
-          <EmptyState icon="✉️" title="No invitations yet" sub="Send your first invite above — you'll see its status here." />
+          <EmptyState icon={<Mail size={24} />} title="No invitations yet" sub="Send your first invite above — you'll see its status here." />
         ) : (
           <div className="card divide-y divide-pine-900/5">
             {mine.map((r) => (
@@ -126,8 +126,8 @@ export default function Referrals() {
                 </div>
                 <div className="flex items-center gap-2">
                   {r.status === 'Joined'
-                    ? <span className="chip bg-pine-100 text-pine-800">✓ Joined · +{r.credit} credits</span>
-                    : <span className="chip bg-peach-100 text-pine-900">⏳ Invited</span>}
+                    ? <span className="chip bg-pine-100 text-pine-800"><Check size={12} aria-hidden /> Joined · +{r.credit} credits</span>
+                    : <span className="chip bg-peach-100 text-pine-900"><Clock size={12} aria-hidden /> Invited</span>}
                   {r.status === 'Invited' && (
                     <button className="btn-ghost px-2 py-1 text-[11px]" title="Re-send reminder"
                       onClick={() => setToast(`Reminder queued for ${r.email}`, 'success')}>Remind</button>

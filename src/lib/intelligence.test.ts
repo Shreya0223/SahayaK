@@ -1,11 +1,19 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStore, findDuplicateCandidates, expertCandidatesFor, runAiAnalysis } from '@/data/store'
 import { PROBLEMS, USERS } from '@/data/seed'
 import { coarsePoint, districtOf } from './geo'
 import type { Problem } from '@/data/types'
 
+const rpcMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/supabase', () => ({ supabase: { rpc: rpcMock } }))
+
 const original = useStore.getState()
 const admin = USERS.find((u) => u.role === 'admin')!
+
+beforeEach(() => {
+  rpcMock.mockReset()
+  rpcMock.mockResolvedValue({ data: null, error: null })
+})
 
 afterEach(() => {
   useStore.setState({
@@ -114,11 +122,12 @@ describe('coarse geography', () => {
 })
 
 describe('mergeProblems (admin only)', () => {
-  it('preserves the duplicate tracking ID and reporter identity', () => {
+  it('preserves the duplicate tracking ID and reporter identity', async () => {
     useStore.setState({ currentUser: admin, problems: PROBLEMS.map((p) => ({ ...p })) })
     const duplicate = PROBLEMS.find((p) => p.id === 'p8')!
-    const result = useStore.getState().mergeProblems('p2', 'p8')
+    const result = await useStore.getState().mergeProblems('p2', 'p8')
     expect(result.ok).toBe(true)
+    expect(rpcMock).toHaveBeenCalledWith('merge_problem_reports', { p_primary: 'p2', p_duplicate: 'p8', p_note: null })
     const after = useStore.getState().problems
     const primary = after.find((p) => p.id === 'p2')!
     const merged = after.find((p) => p.id === 'p8')!
@@ -128,14 +137,25 @@ describe('mergeProblems (admin only)', () => {
     expect(primary.mergedReports?.[0]?.problemId).toBe('p8')
   })
 
-  it('refuses non-admin callers', () => {
+  it('refuses non-admin callers', async () => {
     useStore.setState({ currentUser: USERS.find((u) => u.role === 'student')! })
-    expect(useStore.getState().mergeProblems('p2', 'p8').ok).toBe(false)
+    expect((await useStore.getState().mergeProblems('p2', 'p8')).ok).toBe(false)
+    expect(rpcMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves both reports unchanged when the server rejects a merge', async () => {
+    useStore.setState({ currentUser: admin, problems: PROBLEMS.map((p) => ({ ...p })) })
+    rpcMock.mockResolvedValueOnce({ data: null, error: { message: 'only administrators can merge reports' } })
+    const result = await useStore.getState().mergeProblems('p2', 'p8')
+    expect(result.ok).toBe(false)
+    expect(result.message).toBe('only administrators can merge reports')
+    const merged = useStore.getState().problems.find((p) => p.id === 'p8')!
+    expect(merged.mergedInto).toBeUndefined()
   })
 })
 
 describe('expert match review flow', () => {
-  it('generates suggestions, requires admin approval, then lets the member express interest', () => {
+  it('generates suggestions, requires admin approval, then lets the member express interest', async () => {
     const p2 = PROBLEMS.find((p) => p.id === 'p2')!
     useStore.setState({
       currentUser: admin,
@@ -149,18 +169,33 @@ describe('expert match review flow', () => {
 
     // A member cannot express interest before review.
     useStore.setState({ currentUser: USERS.find((u) => u.id === suggestion.userId)! })
-    expect(useStore.getState().expressInterest(suggestion.id).ok).toBe(false)
+    expect((await useStore.getState().expressInterest(suggestion.id)).ok).toBe(false)
 
     useStore.setState({ currentUser: admin })
-    useStore.getState().approveMatch(suggestion.id)
+    await useStore.getState().approveMatch(suggestion.id)
     expect(useStore.getState().matches.find((m) => m.id === suggestion.id)?.status).toBe('approved')
+    expect(rpcMock).toHaveBeenCalledWith('review_expert_match', { p_match: suggestion.id, p_approve: true })
 
     useStore.setState({ currentUser: USERS.find((u) => u.id === suggestion.userId)! })
-    const res = useStore.getState().expressInterest(suggestion.id, 'I can help with field testing.')
+    const res = await useStore.getState().expressInterest(suggestion.id, 'I can help with field testing.')
     expect(res.ok).toBe(true)
+    expect(rpcMock).toHaveBeenCalledWith('express_match_interest', { p_match: suggestion.id, p_note: 'I can help with field testing.' })
     const final = useStore.getState().matches.find((m) => m.id === suggestion.id)!
     expect(final.status).toBe('interested')
     expect(final.interestNote).toContain('field testing')
     expect(p2.id).toBe('p2')
+  })
+
+  it('leaves a suggested match unchanged when the server rejects the review', async () => {
+    useStore.setState({
+      currentUser: admin,
+      problems: PROBLEMS.map((p) => (p.id === 'p2' ? { ...p, ai: 'done' as const } : { ...p })),
+      matches: [],
+    })
+    useStore.getState().generateMatches('p2')
+    const suggestion = useStore.getState().matches[0]
+    rpcMock.mockResolvedValueOnce({ data: null, error: { message: 'only administrators can review expert matches' } })
+    await useStore.getState().approveMatch(suggestion.id)
+    expect(useStore.getState().matches.find((m) => m.id === suggestion.id)?.status).toBe('suggested')
   })
 })

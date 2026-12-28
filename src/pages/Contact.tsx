@@ -16,8 +16,8 @@ export default function Contact() {
   return (
     <div className="container-p max-w-5xl py-10">
       <Breadcrumbs items={[{ label: 'Contact' }]} />
-      <h1 className="mt-4 font-display text-4xl font-extrabold tracking-tight text-pine-900">Contact & Partnership Enquiry</h1>
-      <p className="mt-2 max-w-2xl text-sm text-pine-900/60">Reach out for collaborations, support or general questions.</p>
+      <h1 className="mt-4 font-display text-2xl font-extrabold leading-tight tracking-tight text-pine-900 sm:text-3xl">Contact & Partnership Enquiry</h1>
+      <p className="mt-2 max-w-2xl text-sm leading-relaxed text-pine-900/60">Reach out for collaborations, support or general questions.</p>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-3">
         <div className="space-y-4">

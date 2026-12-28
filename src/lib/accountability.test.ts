@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_SLA, deadlinesFor, useStore, verificationStateFor,
 } from '@/data/store'
@@ -6,9 +6,17 @@ import { PROBLEMS, PROJECTS, USERS } from '@/data/seed'
 import { speechErrorMessage, speechSupported } from './speech'
 import type { Problem } from '@/data/types'
 
+const rpcMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/supabase', () => ({ supabase: { rpc: rpcMock } }))
+
 const original = useStore.getState()
 const admin = USERS.find((u) => u.role === 'admin')!
 const citizen = USERS.find((u) => u.id === 'u_farmer3')!
+
+beforeEach(() => {
+  rpcMock.mockReset()
+  rpcMock.mockResolvedValue({ data: null, error: null })
+})
 
 afterEach(() => {
   useStore.setState({
@@ -43,7 +51,7 @@ function staleProblem(patch: Partial<Problem> = {}): Problem {
 }
 
 describe('community verification', () => {
-  it('requires evidence before an admin can approve', () => {
+  it('requires evidence before an admin can approve', async () => {
     useStore.setState({ currentUser: citizen, verifications: [] })
     const submitted = useStore.getState().submitVerification({
       projectId: solvedProject.id,
@@ -58,13 +66,14 @@ describe('community verification', () => {
     expect(verificationStateFor(solvedProject.problemId, useStore.getState().verifications, true)).toBe('Awaiting Verification')
 
     useStore.setState({ currentUser: admin })
-    const denied = useStore.getState().reviewVerification(id, 'approved')
+    const denied = await useStore.getState().reviewVerification(id, 'approved')
     expect(denied.ok).toBe(false)
     expect(denied.message).toMatch(/evidence/i)
     expect(useStore.getState().verifications[0].status).toBe('pending')
+    expect(rpcMock).not.toHaveBeenCalled()
   })
 
-  it('approves with evidence and records a transparent history entry', () => {
+  it('approves with evidence and records a transparent history entry', async () => {
     useStore.setState({ currentUser: citizen, verifications: [] })
     const submitted = useStore.getState().submitVerification({
       projectId: solvedProject.id,
@@ -75,8 +84,11 @@ describe('community verification', () => {
     })
     expect(submitted.ok).toBe(true)
     useStore.setState({ currentUser: admin })
-    const approved = useStore.getState().reviewVerification(submitted.id!, 'approved', 'Checked the field photo and cross-checked with the reporter.')
+    const approved = await useStore.getState().reviewVerification(submitted.id!, 'approved', 'Checked the field photo and cross-checked with the reporter.')
     expect(approved.ok).toBe(true)
+    expect(rpcMock).toHaveBeenCalledWith('review_solution_verification', {
+      p_verification: submitted.id, p_approve: true, p_note: 'Checked the field photo and cross-checked with the reporter.',
+    })
     const row = useStore.getState().verifications[0]
     expect(row.status).toBe('approved')
     expect(row.reviewedBy).toBe(admin.name)
@@ -95,7 +107,7 @@ describe('community verification', () => {
     expect(useStore.getState().submitVerification(input).ok).toBe(false)
   })
 
-  it('cannot approve a solution the citizen says is not implemented', () => {
+  it('cannot approve a solution the citizen says is not implemented', async () => {
     useStore.setState({ currentUser: citizen, verifications: [] })
     const submitted = useStore.getState().submitVerification({
       projectId: solvedProject.id, rating: 3,
@@ -104,7 +116,7 @@ describe('community verification', () => {
       evidence: [{ id: 'ev1', name: 'note.pdf', kind: 'doc', size: 1000 }],
     })
     useStore.setState({ currentUser: admin })
-    const res = useStore.getState().reviewVerification(submitted.id!, 'approved')
+    const res = await useStore.getState().reviewVerification(submitted.id!, 'approved')
     expect(res.ok).toBe(false)
     expect(res.message).toMatch(/not implemented/i)
   })
@@ -118,43 +130,63 @@ describe('escalation deadlines', () => {
     expect(d.resolutionDue.toISOString()).toBe('2026-11-06T00:00:00.000Z')
   })
 
-  it('raises an overdue escalation once, then supports reassignment and resolution', () => {
+  it('raises an overdue escalation once, then supports reassignment and resolution', async () => {
     useStore.setState({
       currentUser: admin,
       problems: [staleProblem()],
       escalations: [],
       notifications: [],
     })
-    const created = useStore.getState().refreshEscalations()
+    const created = await useStore.getState().refreshEscalations()
     expect(created).toBe(1)
+    expect(rpcMock).toHaveBeenCalledWith('refresh_escalations', {})
     const esc = useStore.getState().escalations[0]
     expect(esc.status).toBe('open')
     expect(esc.level).toBe(2)
     expect(esc.history[0].action).toMatch(/raised/i)
     expect(useStore.getState().escalations.length).toBe(1)
     // A second scan must not duplicate the open escalation.
-    expect(useStore.getState().refreshEscalations()).toBe(0)
+    expect(await useStore.getState().refreshEscalations()).toBe(0)
 
-    useStore.getState().acknowledgeEscalation(esc.id)
+    await useStore.getState().acknowledgeEscalation(esc.id)
     expect(useStore.getState().escalations[0].status).toBe('acknowledged')
+    expect(rpcMock).toHaveBeenCalledWith('acknowledge_escalation', { p_escalation: esc.id })
 
     const faculty = USERS.find((u) => u.role === 'faculty')!
-    useStore.getState().reassignEscalation(esc.id, faculty.id, 'District engineer to inspect the pump.')
+    await useStore.getState().reassignEscalation(esc.id, faculty.id, 'District engineer to inspect the pump.')
     const reassigned = useStore.getState().escalations[0]
     expect(reassigned.assignedTo).toBe(faculty.id)
     expect(reassigned.history.some((h) => /Reassigned/i.test(h.action))).toBe(true)
+    expect(rpcMock).toHaveBeenCalledWith('reassign_escalation', {
+      p_escalation: esc.id, p_user: faculty.id, p_note: 'District engineer to inspect the pump.',
+    })
 
-    useStore.getState().resolveEscalation(esc.id, 'Pump repaired and water supply restored.')
+    await useStore.getState().resolveEscalation(esc.id, 'Pump repaired and water supply restored.')
     const resolved = useStore.getState().escalations[0]
+    expect(rpcMock).toHaveBeenCalledWith('resolve_escalation', {
+      p_escalation: esc.id, p_note: 'Pump repaired and water supply restored.',
+    })
     expect(resolved.status).toBe('resolved')
     expect(resolved.resolutionNote).toMatch(/repaired/i)
     expect(resolved.history.some((h) => /resolved/i.test(h.action))).toBe(true)
   })
 
-  it('refuses escalation scans for non-admins', () => {
+  it('refuses escalation scans for non-admins', async () => {
     useStore.setState({ currentUser: citizen, problems: [staleProblem()], escalations: [] })
-    expect(useStore.getState().refreshEscalations()).toBe(0)
+    expect(await useStore.getState().refreshEscalations()).toBe(0)
     expect(useStore.getState().escalations).toEqual([])
+    expect(rpcMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps an escalation open when the server rejects an acknowledgement', async () => {
+    useStore.setState({ currentUser: admin, problems: [staleProblem()], escalations: [], notifications: [] })
+    await useStore.getState().refreshEscalations()
+    const esc = useStore.getState().escalations[0]
+    rpcMock.mockResolvedValueOnce({ data: null, error: { message: 'permission denied' } })
+    await useStore.getState().acknowledgeEscalation(esc.id)
+    const after = useStore.getState().escalations[0]
+    expect(after.status).toBe('open')
+    expect(after.history).toHaveLength(esc.history.length)
   })
 })
 

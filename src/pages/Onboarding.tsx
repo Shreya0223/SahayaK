@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, Save } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useStore } from '@/data/store'
+import { DEMO_MODE } from '@/lib/flags'
+import { profileQueryKey } from '@/lib/queryClient'
+import { submitRoleRequest } from '@/services/roleRequests'
 import { cx } from '@/ui/common'
 import { useAutosave, readDraft } from '@/lib/hooks'
 import { minLen, required, validateFields } from '@/lib/validation'
@@ -53,6 +57,7 @@ function PillPicker({ options, selected, onToggle, max }: { options: string[]; s
 export default function Onboarding() {
   const currentUser = useStore((s) => s.currentUser)
   const completeOnboarding = useStore((s) => s.completeOnboarding)
+  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const role = currentUser?.role ?? 'citizen'
 
@@ -75,13 +80,18 @@ export default function Onboarding() {
     consent: false,
   }))
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [pendingExpert, setPendingExpert] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const draftUserId = currentUser?.id ?? 'anon'
 
   // Restore a half-finished onboarding from a previous visit.
   useEffect(() => {
-    const saved = readDraft<typeof form>('onboarding')
+    const saved = readDraft<typeof form>(draftUserId, 'onboarding')
     if (saved?.value) setForm((f) => ({ ...saved.value, consent: false, registration: saved.value.registration ?? f.registration }))
-  }, [])
-  const { savedAt } = useAutosave('onboarding', form)
+    // Only on mount for this user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftUserId])
+  const { savedAt } = useAutosave(draftUserId, 'onboarding', form)
 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => {
     setForm((f) => ({ ...f, [k]: v }))
@@ -118,11 +128,34 @@ export default function Onboarding() {
     setStep((s) => s + 1)
   }
 
-  const finish = () => {
+  const finish = async () => {
     for (let i = 0; i < steps.length; i += 1) {
       if (!validateStep(i)) { setStep(i); return }
     }
     if (!form.consent) { setErrors({ consent: 'Please accept the consent statement to continue' }); return }
+    if (role === 'faculty' || role === 'industry') {
+      /* Expert access is requested, never self-granted. The role stays unchanged
+         until an administrator approves the request. */
+      if (!DEMO_MODE && currentUser) {
+        setSubmitting(true)
+        const { error } = await submitRoleRequest({
+          userId: currentUser.id,
+          requestedRole: role,
+          evidenceUrl: form.registration || undefined,
+          note: form.experience || undefined,
+        })
+        setSubmitting(false)
+        if (error) {
+          useStore.getState().setToast(error, 'error')
+          return
+        }
+        /* Refresh the cached profile so the request state is not stale on the next visit. */
+        void queryClient.invalidateQueries({ queryKey: profileQueryKey(currentUser.id), exact: true })
+      }
+      completeOnboarding({ institution: form.institution, location: form.location })
+      setPendingExpert(true)
+      return
+    }
     const patch: any = { institution: form.institution, location: form.location }
     if (role === 'student') {
       Object.assign(patch, {
@@ -131,13 +164,11 @@ export default function Onboarding() {
         availability: form.availability, projectType: form.projectType,
         title: `${form.branch || 'Student'}${form.year ? ` · ${form.year}` : ''}`,
       })
-    } else if (role === 'faculty' || role === 'industry') {
-      Object.assign(patch, { expertise: form.expertise, experience: form.experience, domains: form.domains, registration: form.registration })
     } else {
       Object.assign(patch, { userType: form.userType, domains: form.domains })
     }
     completeOnboarding(patch)
-    navigate(role === 'student' ? '/student' : role === 'faculty' ? '/review' : role === 'admin' ? '/admin' : role === 'industry' ? '/industry' : '/community')
+    navigate(role === 'student' ? '/student' : role === 'admin' ? '/admin' : '/community')
   }
 
   const steps = role === 'student'
@@ -152,6 +183,15 @@ export default function Onboarding() {
   const Err = ({ k }: { k: string }) => errors[k]
     ? <p className="mt-1 text-[11px] font-semibold text-rose-700">{errors[k]}</p>
     : null
+
+  if (pendingExpert) {
+    return (
+      <div className="container-p max-w-xl py-16 text-center">
+        <h1 className="text-2xl font-extrabold tracking-tight text-ink">Your expert access is pending verification.</h1>
+        <p className="mt-2 text-sm text-pine-900/55">An administrator will review your credentials before expert workspaces open.</p>
+      </div>
+    )
+  }
 
   return (
     <div className="container-p max-w-2xl py-10">
@@ -346,7 +386,9 @@ export default function Onboarding() {
         {step < steps.length - 1 ? (
           <button className="btn-primary" onClick={advance}>Continue <ArrowRight size={15} /></button>
         ) : (
-          <button className="btn-primary px-6" onClick={finish}>Enter SahayaK 🌿</button>
+          <button className="btn-primary px-6" disabled={submitting} onClick={() => { void finish() }}>
+            {submitting ? 'Submitting…' : 'Enter SahayaK 🌿'}
+          </button>
         )}
       </div>
     </div>

@@ -111,8 +111,8 @@ export default function Marketplace() {
     setBusy(false)
   }
 
-  const decide = (id: string, status: 'accepted' | 'declined') => {
-    const res = decideApplication(id, status, notes[id])
+  const decide = async (id: string, status: 'accepted' | 'declined') => {
+    const res = await decideApplication(id, status, notes[id])
     useStore.getState().setToast(res.message, res.ok ? 'success' : 'error')
     if (res.ok) setNotes((n) => ({ ...n, [id]: '' }))
   }
@@ -124,8 +124,8 @@ export default function Marketplace() {
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-navy">
             <Store size={13} /> Innovation marketplace
           </div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Challenges looking for builders</h1>
-          <p className="mt-1 max-w-2xl text-sm text-pine-900/55">
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Challenges looking for builders</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-pine-900/55">
             Approved societal challenges open to universities, students, startups, NGOs and industry. Express interest,
             propose a solution or request collaboration — admins review every partnership.
           </p>
@@ -211,7 +211,7 @@ export default function Marketplace() {
 
                 {isOpen && (
                   <div className="mt-3 rounded-xl border border-pine-900/10 bg-pine-900/[0.02] p-3">
-                    <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/40">Requirements</div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/40">Requirements</div>
                     <div className="mt-1 text-[11px] leading-relaxed text-pine-900/65">
                       {p.analysis?.requiredSkills?.length ? p.analysis.requiredSkills.join(' · ') : 'No specific skills listed — describe what you bring.'}
                     </div>
@@ -220,7 +220,7 @@ export default function Marketplace() {
                     </div>
 
                     {!currentUser ? (
-                      <Link to="/auth" className="btn-primary mt-3 text-xs">Sign in to apply</Link>
+                      <Link to="/login" className="btn-primary mt-3 text-xs">Sign in to apply</Link>
                     ) : isAdmin ? (
                       <p className="mt-3 text-[11px] text-pine-900/55">Admins review applications below; applying is disabled for admin accounts.</p>
                     ) : already ? (
@@ -339,10 +339,10 @@ export default function Marketplace() {
                         onChange={(e) => setNotes((n) => ({ ...n, [a.id]: e.target.value }))}
                         placeholder="Decision note (required when declining)" aria-label={`Decision note for ${a.orgName}`} />
                       <div className="mt-1.5 flex flex-wrap gap-2">
-                        <button className="btn-primary text-[11px]" onClick={() => decide(a.id, 'accepted')}>
+                        <button className="btn-primary text-[11px]" onClick={() => void decide(a.id, 'accepted')}>
                           <CheckCircle2 size={12} /> Accept partnership
                         </button>
-                        <button className="btn-ghost text-[11px]" onClick={() => decide(a.id, 'declined')}>
+                        <button className="btn-ghost text-[11px]" onClick={() => void decide(a.id, 'declined')}>
                           <XCircle size={12} /> Decline with reason
                         </button>
                       </div>

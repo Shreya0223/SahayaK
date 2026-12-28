@@ -15,8 +15,12 @@ import type {
 import { districtName } from '@/lib/geo'
 import { assessFeasibility } from '@/lib/feasibility'
 import {
-  POLICY_VERSION, makeTrackingId, sanitizeMultiline, sanitizeText, stripPreciseLocation,
+  POLICY_VERSION, SELF_SIGNUP_ROLES, makeTrackingId, sanitizeMultiline, sanitizeText,
+  stripPreciseLocation,
 } from '@/lib/security'
+import { DEMO_MODE } from '@/lib/flags'
+import { withOptimistic } from '@/lib/optimistic'
+import { supabase } from '@/lib/supabase'
 import {
   CHAT, FEEDBACKS, FILES, KG_POSTS, KG_REPLIES, MENTOR_NOTES, MILESTONES,
   NOTIFICATIONS, PROBLEMS, PROBLEM_COMMUNITIES, PROJECTS, REVIEWS, TASKS, USERS,
@@ -27,6 +31,22 @@ export const nowStamp = () =>
   new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 export const timeNow = () =>
   new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+
+type RpcOutcome<T = unknown> = { data: T | null; error: string | null }
+
+/** Call a privileged Supabase RPC. Demo builds stay local and never touch the network. */
+async function rpcOutcome<T = unknown>(fn: string, args: Record<string, unknown>): Promise<RpcOutcome<T>> {
+  if (DEMO_MODE) return { data: null, error: null }
+  try {
+    const { data, error } = await supabase.rpc(fn, args)
+    return {
+      data: (data as T | null) ?? null,
+      error: error ? error.message || `Could not complete ${fn}` : null,
+    }
+  } catch {
+    return { data: null, error: 'Could not reach the server. Check your connection and try again.' }
+  }
+}
 
 /* ───────────────── Problem communities (every problem gets one) ───────────────── */
 
@@ -522,8 +542,19 @@ interface State {
   emergencyOffers: EmergencyOffer[]
   emergencyAssignments: EmergencyAssignment[]
 
+  /** Local seeded login. Demo builds only — production identity comes from Supabase. */
   login: (email: string, name?: string) => User | null
   demoLogin: (role: Role) => void
+  /** Set only the session identity from the database profile. Never grants users[] powers. */
+  setServerUser: (profile: {
+    id: string
+    name: string
+    role: Role
+    verified: boolean
+    onboarded: boolean
+    email?: string
+    location?: string
+  }) => void
   logout: () => void
   register: (name: string, role: Role, email: string) => User
   completeOnboarding: (patch: Partial<User>) => void
@@ -540,10 +571,10 @@ interface State {
   requestDataDeletion: (reason: string) => { ok: boolean; message: string }
   cancelDeletionRequest: (id: string) => void
   generateMatches: (problemId: string) => number
-  approveMatch: (matchId: string) => void
-  rejectMatch: (matchId: string) => void
-  expressInterest: (matchId: string, note?: string) => { ok: boolean; message: string }
-  mergeProblems: (primaryId: string, duplicateId: string, note?: string) => { ok: boolean; message: string }
+  approveMatch: (matchId: string) => Promise<void>
+  rejectMatch: (matchId: string) => Promise<void>
+  expressInterest: (matchId: string, note?: string) => Promise<{ ok: boolean; message: string }>
+  mergeProblems: (primaryId: string, duplicateId: string, note?: string) => Promise<{ ok: boolean; message: string }>
 
   submitVerification: (input: {
     projectId: string
@@ -552,15 +583,15 @@ interface State {
     comment: string
     evidence: VerificationEvidence[]
   }) => { ok: boolean; message: string; id?: string }
-  reviewVerification: (id: string, decision: 'approved' | 'rejected', note?: string) => { ok: boolean; message: string }
-  refreshEscalations: () => number
-  acknowledgeEscalation: (id: string) => void
-  resolveEscalation: (id: string, note?: string) => void
-  reassignEscalation: (id: string, userId: string, note?: string) => void
+  reviewVerification: (id: string, decision: 'approved' | 'rejected', note?: string) => Promise<{ ok: boolean; message: string }>
+  refreshEscalations: () => Promise<number>
+  acknowledgeEscalation: (id: string) => Promise<void>
+  resolveEscalation: (id: string, note?: string) => Promise<void>
+  reassignEscalation: (id: string, userId: string, note?: string) => Promise<void>
   setSla: (patch: Partial<SlaConfig>) => void
 
   saveFeasibility: (projectId: string, input: FeasibilityInput) => { ok: boolean; message: string; id?: string }
-  reviewFeasibility: (reportId: string, decision: FeasibilityDecision, note: string) => { ok: boolean; message: string }
+  reviewFeasibility: (reportId: string, decision: FeasibilityDecision, note: string) => Promise<{ ok: boolean; message: string }>
   applyToChallenge: (input: {
     problemId: string
     kind: ApplicationKind
@@ -571,11 +602,11 @@ interface State {
     budget?: string
     timeline?: string
   }) => { ok: boolean; message: string; id?: string }
-  decideApplication: (id: string, status: 'accepted' | 'declined', note?: string) => { ok: boolean; message: string }
+  decideApplication: (id: string, status: 'accepted' | 'declined', note?: string) => Promise<{ ok: boolean; message: string }>
   withdrawApplication: (id: string) => void
-  updateEmergencyStatus: (problemId: string, status: EmergencyStatus) => { ok: boolean; message: string }
+  updateEmergencyStatus: (problemId: string, status: EmergencyStatus) => Promise<{ ok: boolean; message: string }>
   offerEmergencyHelp: (input: { problemId?: string; kind: EmergencyOffer['kind']; details: string }) => { ok: boolean; message: string }
-  assignResponder: (problemId: string, userId: string, role?: string) => { ok: boolean; message: string }
+  assignResponder: (problemId: string, userId: string, role?: string) => Promise<{ ok: boolean; message: string }>
   bulkRouteProblems: (ids: string[], status: Problem['status']) => void
   bulkAnalyzeProblems: (ids: string[]) => void
   removeProblems: (ids: string[]) => void
@@ -600,7 +631,7 @@ interface State {
 
   submitReview: (projectId: string, status: 'Approved' | 'Changes Requested', comment: string) => void
   submitFeedback: (input: { projectId: string; problemId: string; answers: Feedback['answers']; rating: number; comment: string }) => void
-  setSolutionStatus: (projectId: string, s: 'Solved' | 'Partially Solved' | 'Needs Improvement') => void
+  setSolutionStatus: (projectId: string, s: 'Solved' | 'Partially Solved' | 'Needs Improvement') => Promise<{ ok: boolean; message: string }>
   reopenImprovement: (projectId: string) => void
 
   addKgPost: (post: Pick<KgPost, 'community' | 'topic' | 'kind' | 'title' | 'excerpt'>) => void
@@ -623,7 +654,8 @@ export const useStore = create<State>()(
   persist(
     (set, get) => ({
       hydrated: false,
-      currentUser: null,
+      /* Demo builds start signed in as the seeded admin — there is no login screen. */
+      currentUser: DEMO_MODE ? (USERS.find((u) => u.id === 'u_admin') ?? null) : null,
       users: USERS,
       problems: PROBLEMS,
       projects: PROJECTS,
@@ -661,9 +693,15 @@ export const useStore = create<State>()(
 
       /* ── auth ── */
       login: (email, name) => {
+        /* Local seeded login is available only in an explicit demo build. */
+        if (!DEMO_MODE) return null
         const e = email.trim().toLowerCase()
         const found = get().users.find((u) => u.email?.toLowerCase() === e)
-        if (found) { set({ currentUser: found }); return found }
+        if (found) {
+          const user: User = found
+          set((s) => ({ currentUser: user, users: s.users.map((x) => (x.id === user.id ? user : x)) }))
+          return user
+        }
         // demo: any email logs in as matching seed user or creates a citizen
         const fallback = name?.toLowerCase().includes('farm')
         const u: User = {
@@ -675,6 +713,7 @@ export const useStore = create<State>()(
         return u
       },
       demoLogin: (role) => {
+        if (!DEMO_MODE) return
         const map: Record<Role, string> = {
           farmer: 'u_farmer1', citizen: 'u_citizen1', health_worker: 'u_health1',
           student: 'u_s2', faculty: 'u_f1', industry: 'u_i1', admin: 'u_admin',
@@ -682,15 +721,49 @@ export const useStore = create<State>()(
         const u = get().users.find((x) => x.id === map[role])
         if (u) set({ currentUser: u })
       },
-      logout: () => set({ currentUser: null }),
+      setServerUser: (profile) => {
+        const avatars: Record<Role, string> = {
+          farmer: '🧑‍🌾', citizen: '👤', health_worker: '👩‍⚕️', student: '👨‍🎓',
+          faculty: '👩‍🏫', industry: '🧑‍💼', admin: '🏛️',
+        }
+        const user: User = {
+          id: profile.id,
+          name: profile.name,
+          role: profile.role,
+          verified: profile.verified,
+          onboarded: profile.onboarded,
+          email: profile.email,
+          location: profile.location || 'India',
+          avatar: avatars[profile.role],
+          title: ROLE_LABEL[profile.role],
+        }
+        // Only the session identity is set — no local privilege grants.
+        set({ currentUser: user })
+      },
+      logout: () => {
+        set({ currentUser: null })
+        // Drop client-side security state and drafts so the next session starts clean.
+        try {
+          localStorage.removeItem('sahayak:rl')
+          const keys: string[] = []
+          for (let i = 0; i < localStorage.length; i += 1) {
+            const k = localStorage.key(i)
+            if (k && k.startsWith('sahayak:draft:')) keys.push(k)
+          }
+          keys.forEach((k) => localStorage.removeItem(k))
+        } catch { /* ignore */ }
+      },
       register: (name, role, email) => {
+        /* Self-registration is limited to low-privilege roles.
+           Privileged roles are granted by an administrator after a role request. */
+        const safeRole: Role = SELF_SIGNUP_ROLES.includes(role) ? role : 'citizen'
         const avatars: Record<Role, string> = {
           farmer: '🧑‍🌾', citizen: '👤', health_worker: '👩‍⚕️', student: '👨‍🎓',
           faculty: '👩‍🏫', industry: '🧑‍💼', admin: '🏛️',
         }
         const u: User = {
-          id: uid('u'), name, role, email, avatar: avatars[role],
-          title: role === 'student' ? 'Student' : role === 'faculty' ? 'Faculty / Domain Expert' : 'Community Member',
+          id: uid('u'), name, role: safeRole, email, avatar: avatars[safeRole],
+          title: safeRole === 'student' ? 'Student' : safeRole === 'faculty' ? 'Faculty / Domain Expert' : 'Community Member',
           location: 'India', joined: nowStamp(),
         }
         set((s) => ({ currentUser: u, users: [...s.users, u] }))
@@ -705,16 +778,21 @@ export const useStore = create<State>()(
       updateProfile: (patch) =>
         set((s) => {
           if (!s.currentUser) return s
-          const updated = { ...s.currentUser, ...patch }
+          /* Identity, role and verification are never set from a profile form. */
+          const safe: Partial<User> = { ...patch }
+          delete safe.id
+          delete safe.role
+          delete safe.verified
+          delete safe.emailVerified
+          delete safe.email
+          delete safe.provider
+          const updated = { ...s.currentUser, ...safe }
           return { currentUser: updated, users: s.users.map((u) => (u.id === updated.id ? updated : u)) }
         }),
       setToast: (t, tone = 'info') => set({ toast: t, toastTone: tone }),
       setLang: (l) => set({ lang: l }),
       saveDraft: (d) => set({ draft: d }),
-      clearDraft: () => {
-        set({ draft: null })
-        try { localStorage.removeItem('sahayak:draft:report-problem') } catch { /* ignore */ }
-      },
+      clearDraft: () => set({ draft: null }),
       inviteReferral: (email) => {
         const cu = get().currentUser
         if (!cu) return { ok: false, message: 'Sign in to invite people' }
@@ -820,11 +898,16 @@ export const useStore = create<State>()(
         get().audit(`AI expert matching run for “${p.title.slice(0, 40)}…” — ${fresh.length} suggestion(s) awaiting admin review`)
         return fresh.length
       },
-      approveMatch: (matchId) => {
+      approveMatch: async (matchId) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return
         const m = get().matches.find((x) => x.id === matchId)
         if (!m || m.status !== 'suggested') return
+        const { error } = await rpcOutcome('review_expert_match', { p_match: matchId, p_approve: true })
+        if (error) {
+          get().setToast(error, 'error')
+          return
+        }
         set((s) => ({
           matches: s.matches.map((x) => (x.id === matchId
             ? { ...x, status: 'approved', reviewedBy: cu.name, reviewedAt: nowStamp() } : x)),
@@ -841,16 +924,23 @@ export const useStore = create<State>()(
         get().audit(`Expert match approved: ${u?.name ?? m.userId} ↔ “${p?.title.slice(0, 36)}…”`)
         get().setToast(`Match approved — ${u?.name ?? 'expert'} has been notified`, 'success')
       },
-      rejectMatch: (matchId) => {
+      rejectMatch: async (matchId) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return
+        const m = get().matches.find((x) => x.id === matchId)
+        if (!m || m.status !== 'suggested') return
+        const { error } = await rpcOutcome('review_expert_match', { p_match: matchId, p_approve: false })
+        if (error) {
+          get().setToast(error, 'error')
+          return
+        }
         set((s) => ({
           matches: s.matches.map((x) => (x.id === matchId
             ? { ...x, status: 'rejected', reviewedBy: cu.name, reviewedAt: nowStamp() } : x)),
         }))
         get().audit(`Expert match rejected after admin review (${matchId})`)
       },
-      expressInterest: (matchId, note) => {
+      expressInterest: async (matchId, note) => {
         const cu = get().currentUser
         if (!cu) return { ok: false, message: 'Sign in to express interest' }
         const m = get().matches.find((x) => x.id === matchId)
@@ -858,11 +948,25 @@ export const useStore = create<State>()(
         if (m.status !== 'approved') return { ok: false, message: 'This match is still awaiting admin approval' }
         const p = get().problems.find((x) => x.id === m.problemId)
         if (!p) return { ok: false, message: 'The challenge is no longer available' }
-        set((s) => ({
-          matches: s.matches.map((x) => (x.id === matchId
-            ? { ...x, status: 'interested', interestNote: note ? sanitizeMultiline(note, 500) : undefined, interestedAt: nowStamp() }
-            : x)),
-        }))
+        const safeNote = note ? sanitizeMultiline(note, 500) : ''
+        /* Optimistic: show interest immediately, roll back only this match if the server rejects. */
+        const previous = m
+        const optimistic: ExpertMatch = {
+          ...m, status: 'interested', interestNote: safeNote || undefined, interestedAt: nowStamp(),
+        }
+        const outcome = await withOptimistic({
+          apply: () => set((s) => ({
+            matches: s.matches.map((x) => (x.id === matchId ? optimistic : x)),
+          })),
+          rollback: () => set((s) => ({
+            matches: s.matches.map((x) => (
+              x.id === matchId && x.status === 'interested' && x.interestedAt === optimistic.interestedAt
+                ? previous
+                : x)),
+          })),
+          request: () => rpcOutcome('express_match_interest', { p_match: matchId, p_note: safeNote || null }),
+        })
+        if (outcome.error) return { ok: false, message: outcome.error }
         get().users.filter((u) => u.role === 'admin').forEach((a) =>
           get().notify(a.id, { type: 'match', text: `${cu.name} expressed interest in “${p.title.slice(0, 48)}…”`, link: '/admin' }))
         get().notify(p.reporterId, { type: 'match', text: `${cu.name} offered to help solve your challenge: “${p.title.slice(0, 48)}…”`, link: `/problem/${p.id}` })
@@ -870,7 +974,7 @@ export const useStore = create<State>()(
         return { ok: true, message: 'Interest shared — admins and the reporter can now follow up' }
       },
       /* ── duplicate merge (admin, never automatic) ── */
-      mergeProblems: (primaryId, duplicateId, note) => {
+      mergeProblems: async (primaryId, duplicateId, note) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return { ok: false, message: 'Only admins can merge reports' }
         if (primaryId === duplicateId) return { ok: false, message: 'Pick two different challenges' }
@@ -878,6 +982,11 @@ export const useStore = create<State>()(
         const dup = get().problems.find((p) => p.id === duplicateId)
         if (!primary || !dup) return { ok: false, message: 'Challenge not found' }
         if (primary.mergedInto || dup.mergedInto) return { ok: false, message: 'One of these reports is already merged' }
+        const safeNote = note ? sanitizeText(note, 200) : ''
+        const { error } = await rpcOutcome('merge_problem_reports', {
+          p_primary: primaryId, p_duplicate: duplicateId, p_note: safeNote || null,
+        })
+        if (error) return { ok: false, message: error }
         const primaryTracking = primary.trackingId ?? makeTrackingId()
         const dupTracking = dup.trackingId ?? makeTrackingId()
         const reporter = get().users.find((u) => u.id === dup.reporterId)
@@ -909,7 +1018,7 @@ export const useStore = create<State>()(
           text: `Your report ${dupTracking} was linked to ${primaryTracking} after admin review. Your tracking ID and details are preserved.`,
           link: `/problem/${primaryId}`,
         })
-        get().audit(`Merged duplicate “${dup.title.slice(0, 36)}…” into “${primary.title.slice(0, 36)}…”${note ? ` — ${sanitizeText(note, 200)}` : ''}`)
+        get().audit(`Merged duplicate “${dup.title.slice(0, 36)}…” into “${primary.title.slice(0, 36)}…”${safeNote ? ` — ${safeNote}` : ''}`)
         return { ok: true, message: `Merged. ${dupTracking} is preserved under ${primaryTracking}.` }
       },
       /* ── community verification (citizen evidence → admin review) ── */
@@ -941,7 +1050,7 @@ export const useStore = create<State>()(
         get().audit(`Community verification submitted for “${project.name}” (${v.evidence.length} evidence file(s))`)
         return { ok: true, message: 'Verification submitted — it stays “Awaiting Verification” until an admin reviews the evidence.', id: v.id }
       },
-      reviewVerification: (id, decision, note) => {
+      reviewVerification: async (id, decision, note) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return { ok: false, message: 'Only admins can review verification evidence' }
         const v = get().verifications.find((x) => x.id === id)
@@ -957,6 +1066,10 @@ export const useStore = create<State>()(
         if (decision === 'rejected' && safeNote.length < 10) {
           return { ok: false, message: 'Add a short reason so the citizen understands the rejection' }
         }
+        const { error } = await rpcOutcome('review_solution_verification', {
+          p_verification: id, p_approve: decision === 'approved', p_note: safeNote || null,
+        })
+        if (error) return { ok: false, message: error }
         set((s) => ({
           verifications: s.verifications.map((x) => (x.id === id
             ? { ...x, status: decision, reviewedBy: cu.name, reviewedAt: `${nowStamp()} · ${timeNow()}`, reviewNote: safeNote || undefined }
@@ -988,9 +1101,14 @@ export const useStore = create<State>()(
       },
 
       /* ── escalation / accountability ── */
-      refreshEscalations: () => {
+      refreshEscalations: async () => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return 0
+        const { error } = await rpcOutcome<number>('refresh_escalations', {})
+        if (error) {
+          get().setToast(error, 'error')
+          return 0
+        }
         const now = Date.now()
         const open = new Set(get().escalations.filter((e) => e.status !== 'resolved').map((e) => e.problemId))
         const created: Escalation[] = []
@@ -1029,9 +1147,16 @@ export const useStore = create<State>()(
         }
         return created.length
       },
-      acknowledgeEscalation: (id) => {
+      acknowledgeEscalation: async (id) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return
+        const current = get().escalations.find((x) => x.id === id)
+        if (!current || current.status !== 'open') return
+        const { error } = await rpcOutcome('acknowledge_escalation', { p_escalation: id })
+        if (error) {
+          get().setToast(error, 'error')
+          return
+        }
         set((s) => ({
           escalations: s.escalations.map((e) => (e.id === id && e.status === 'open'
             ? {
@@ -1044,10 +1169,17 @@ export const useStore = create<State>()(
         if (p) get().notify(p.reporterId, { type: 'system', text: `An administrator acknowledged the delay on “${p.title.slice(0, 48)}…”`, link: `/problem/${p.id}` })
         get().audit(`Escalation acknowledged (${id})`)
       },
-      resolveEscalation: (id, note) => {
+      resolveEscalation: async (id, note) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return
         const safeNote = note ? sanitizeMultiline(note, 500) : ''
+        const current = get().escalations.find((x) => x.id === id)
+        if (!current || current.status === 'resolved') return
+        const { error } = await rpcOutcome('resolve_escalation', { p_escalation: id, p_note: safeNote || null })
+        if (error) {
+          get().setToast(error, 'error')
+          return
+        }
         set((s) => ({
           escalations: s.escalations.map((e) => (e.id === id && e.status !== 'resolved'
             ? {
@@ -1061,12 +1193,21 @@ export const useStore = create<State>()(
         get().audit(`Escalation resolved (${id})`)
         get().setToast('Escalation resolved — reporter notified', 'success')
       },
-      reassignEscalation: (id, userId, note) => {
+      reassignEscalation: async (id, userId, note) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return
         const target = get().users.find((u) => u.id === userId)
         if (!target) return
         const safeNote = note ? sanitizeMultiline(note, 500) : ''
+        const current = get().escalations.find((x) => x.id === id)
+        if (!current || current.status === 'resolved') return
+        const { error } = await rpcOutcome('reassign_escalation', {
+          p_escalation: id, p_user: userId, p_note: safeNote || null,
+        })
+        if (error) {
+          get().setToast(error, 'error')
+          return
+        }
         set((s) => ({
           escalations: s.escalations.map((e) => (e.id === id && e.status !== 'resolved'
             ? {
@@ -1133,7 +1274,7 @@ export const useStore = create<State>()(
         if (mentorId && mentorId !== cu.id) get().notify(mentorId, { type: 'expert', text: `Feasibility report ready for review: ${project.name} (${report.overall}/100)`, link: `/project/${projectId}` })
         return { ok: true, message: 'Feasibility report generated — it is advisory until an expert or admin reviews it.', id: report.id }
       },
-      reviewFeasibility: (reportId, decision, note) => {
+      reviewFeasibility: async (reportId, decision, note) => {
         const cu = get().currentUser
         if (!cu || (cu.role !== 'admin' && cu.role !== 'faculty')) {
           return { ok: false, message: 'Only faculty or admins can review feasibility assessments' }
@@ -1143,6 +1284,10 @@ export const useStore = create<State>()(
         if (report.proposedBy === cu.id) return { ok: false, message: 'You cannot review your own feasibility assessment' }
         const safeNote = sanitizeMultiline(note, 1000)
         if (safeNote.length < 10) return { ok: false, message: 'Add a short review note explaining your decision' }
+        const { error } = await rpcOutcome('review_feasibility', {
+          p_report: reportId, p_decision: decision, p_note: safeNote,
+        })
+        if (error) return { ok: false, message: error }
         set((s) => ({
           feasibilityReports: s.feasibilityReports.map((r) => (r.id === reportId
             ? { ...r, reviews: [...r.reviews, { reviewerId: cu.id, reviewerName: cu.name, decision, note: safeNote, at: `${nowStamp()} · ${timeNow()}` }] }
@@ -1198,7 +1343,7 @@ export const useStore = create<State>()(
         get().audit(`${kind} submitted by ${application.orgName} for “${problem.title.slice(0, 40)}…”`)
         return { ok: true, message: 'Application submitted — admins will review it and update your partnership status.', id: application.id }
       },
-      decideApplication: (id, status, note) => {
+      decideApplication: async (id, status, note) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return { ok: false, message: 'Only admins can manage applications' }
         const app = get().applications.find((a) => a.id === id)
@@ -1206,11 +1351,25 @@ export const useStore = create<State>()(
         if (app.status !== 'pending') return { ok: false, message: 'This application was already decided' }
         const safeNote = note ? sanitizeMultiline(note, 1000) : ''
         if (status === 'declined' && safeNote.length < 10) return { ok: false, message: 'Add a short reason for the applicant' }
-        set((s) => ({
-          applications: s.applications.map((a) => (a.id === id
-            ? { ...a, status, adminNote: safeNote || undefined, decidedBy: cu.name, decidedAt: `${nowStamp()} · ${timeNow()}` }
-            : a)),
-        }))
+        /* Optimistic: show the decision immediately and restore the pending row if the RPC fails. */
+        const previous = app
+        const decidedAt = `${nowStamp()} · ${timeNow()}`
+        const optimistic: MarketplaceApplication = {
+          ...app, status, adminNote: safeNote || undefined, decidedBy: cu.name, decidedAt,
+        }
+        const outcome = await withOptimistic({
+          apply: () => set((s) => ({
+            applications: s.applications.map((a) => (a.id === id ? optimistic : a)),
+          })),
+          rollback: () => set((s) => ({
+            applications: s.applications.map((a) => (
+              a.id === id && a.decidedAt === decidedAt && a.status === status ? previous : a)),
+          })),
+          request: () => rpcOutcome('decide_marketplace_application', {
+            p_application: id, p_decision: status, p_note: safeNote || null,
+          }),
+        })
+        if (outcome.error) return { ok: false, message: outcome.error }
         const problem = get().problems.find((p) => p.id === app.problemId)
         get().notify(app.userId, {
           type: 'match',
@@ -1233,7 +1392,7 @@ export const useStore = create<State>()(
       },
 
       /* ── disaster response ── */
-      updateEmergencyStatus: (problemId, status) => {
+      updateEmergencyStatus: async (problemId, status) => {
         const cu = get().currentUser
         if (!cu) return { ok: false, message: 'Sign in to update an emergency status' }
         const problem = get().problems.find((p) => p.id === problemId)
@@ -1242,11 +1401,24 @@ export const useStore = create<State>()(
         if (cu.role !== 'admin' && problem.reporterId !== cu.id && !assigned) {
           return { ok: false, message: 'Only the reporter, an assigned responder or an admin can update this status' }
         }
-        set((s) => ({
-          problems: s.problems.map((p) => (p.id === problemId && p.emergency
-            ? { ...p, emergency: { ...p.emergency, status, updatedAt: new Date().toISOString() } }
-            : p)),
-        }))
+        /* Optimistic: show the new incident status, restore the old one if the RPC fails. */
+        const previous = problem
+        const updatedAt = new Date().toISOString()
+        const outcome = await withOptimistic({
+          apply: () => set((s) => ({
+            problems: s.problems.map((p) => (p.id === problemId && p.emergency
+              ? { ...p, emergency: { ...p.emergency, status, updatedAt } }
+              : p)),
+          })),
+          rollback: () => set((s) => ({
+            problems: s.problems.map((p) => (
+              p.id === problemId && p.emergency?.updatedAt === updatedAt && p.emergency.status === status
+                ? previous
+                : p)),
+          })),
+          request: () => rpcOutcome('update_emergency_status', { p_problem: problemId, p_status: status }),
+        })
+        if (outcome.error) return { ok: false, message: outcome.error }
         if (cu.id !== problem.reporterId) get().notify(problem.reporterId, { type: 'system', text: `Emergency status updated: ${status} — ${problem.title.slice(0, 42)}…`, link: '/emergency' })
         get().audit(`Emergency status → ${status} for “${problem.title.slice(0, 40)}…”`)
         return { ok: true, message: `Status updated to ${status}` }
@@ -1269,7 +1441,7 @@ export const useStore = create<State>()(
         get().audit(`Emergency ${kind} offer recorded (${problemId ?? 'general'})`)
         return { ok: true, message: 'Offer recorded — a coordinator or admin can match it to a need.' }
       },
-      assignResponder: (problemId, userId, role) => {
+      assignResponder: async (problemId, userId, role) => {
         const cu = get().currentUser
         if (cu?.role !== 'admin') return { ok: false, message: 'Only admins can assign response partners' }
         const problem = get().problems.find((p) => p.id === problemId)
@@ -1278,6 +1450,10 @@ export const useStore = create<State>()(
         if (get().emergencyAssignments.some((a) => a.problemId === problemId && a.userId === userId)) {
           return { ok: false, message: 'This responder is already assigned' }
         }
+        const { error } = await rpcOutcome('assign_emergency_responder', {
+          p_problem: problemId, p_user: userId, p_role: role || null,
+        })
+        if (error) return { ok: false, message: error }
         set((s) => ({
           emergencyAssignments: [{
             id: uid('ea'), problemId, userId, role: role || user.title, at: `${nowStamp()} · ${timeNow()}`, assignedBy: cu.name,
@@ -1533,16 +1709,40 @@ export const useStore = create<State>()(
         }
         get().setToast('Thank you! Your feedback was shared with the team.')
       },
-      setSolutionStatus: (projectId, sol) => {
-        set((s) => ({
-          projects: s.projects.map((p) => (p.id === projectId ? { ...p, solutionStatus: sol, validationStatus: transitionValidation(p.validationStatus as 'Pending' | 'Requested' | 'Validated', 'VALIDATE') } : p)),
-          problems: s.problems.map((p) => {
-            const prj = s.projects.find((x) => x.id === projectId)
-            if (!prj || p.id !== prj.problemId) return p
-            const event = sol === 'Needs Improvement' ? 'NEEDS_IMPROVEMENT' : 'SOLVE'
-            return { ...p, status: transitionProblem(p.status, event as 'SOLVE' | 'NEEDS_IMPROVEMENT') }
-          }),
-        }))
+      setSolutionStatus: async (projectId, sol) => {
+        const previousProject = get().projects.find((p) => p.id === projectId)
+        if (!previousProject) return { ok: false, message: 'Project not found' }
+        const previousProblem = get().problems.find((p) => p.id === previousProject.problemId)
+        const nextValidation = transitionValidation(
+          previousProject.validationStatus as 'Pending' | 'Requested' | 'Validated', 'VALIDATE',
+        )
+        const event = sol === 'Needs Improvement' ? 'NEEDS_IMPROVEMENT' : 'SOLVE'
+        const nextProblemStatus = previousProblem
+          ? transitionProblem(previousProblem.status, event as 'SOLVE' | 'NEEDS_IMPROVEMENT')
+          : null
+        /* Optimistic: update project and linked problem now, restore both on failure. */
+        const outcome = await withOptimistic({
+          apply: () => set((s) => ({
+            projects: s.projects.map((p) => (
+              p.id === projectId ? { ...p, solutionStatus: sol, validationStatus: nextValidation } : p)),
+            problems: nextProblemStatus
+              ? s.problems.map((p) => (p.id === previousProblem?.id ? { ...p, status: nextProblemStatus } : p))
+              : s.problems,
+          })),
+          rollback: () => set((s) => ({
+            projects: s.projects.map((p) => (
+              p.id === projectId && p.solutionStatus === sol ? previousProject : p)),
+            problems: nextProblemStatus
+              ? s.problems.map((p) => (
+                p.id === previousProblem?.id && p.status === nextProblemStatus ? previousProblem! : p))
+              : s.problems,
+          })),
+          request: () => rpcOutcome('set_solution_status', { p_project: projectId, p_status: sol }),
+        })
+        if (outcome.error) {
+          get().setToast(outcome.error, 'error')
+          return { ok: false, message: outcome.error }
+        }
         const prj = get().projects.find((p) => p.id === projectId)
         const problem = get().problems.find((p) => p.id === prj?.problemId)
         if (prj) {
@@ -1550,6 +1750,7 @@ export const useStore = create<State>()(
           if (sol === 'Needs Improvement') get().reopenImprovement(projectId)
         }
         if (problem) get().audit(`Community validation: ${sol} for “${problem.title.slice(0, 40)}…”`)
+        return { ok: true, message: `Solution status set to ${sol}` }
       },
       reopenImprovement: (projectId) => {
         set((s) => ({
@@ -1671,18 +1872,9 @@ export const useStore = create<State>()(
         })),
     }),
     {
-      name: 'sahayak-v1',
-      partialize: (s) => ({
-        lang: s.lang,
-        currentUser: s.currentUser, users: s.users, problems: s.problems, projects: s.projects,
-        tasks: s.tasks, chat: s.chat, files: s.files, mentorNotes: s.mentorNotes, reviews: s.reviews,
-        feedbacks: s.feedbacks, kgPosts: s.kgPosts, kgReplies: s.kgReplies, communities: s.communities, notifications: s.notifications,
-        auditLog: s.auditLog, milestones: s.milestones, draft: s.draft, referrals: s.referrals,
-        consent: s.consent, grievances: s.grievances, deletionRequests: s.deletionRequests,
-        matches: s.matches, verifications: s.verifications, escalations: s.escalations, sla: s.sla,
-        feasibilityReports: s.feasibilityReports, applications: s.applications,
-        emergencyOffers: s.emergencyOffers, emergencyAssignments: s.emergencyAssignments,
-      }),
+      name: 'sahayak-ui-v1',
+      /* Only UI preferences are persisted. Identity and privileges stay server-side. */
+      partialize: (s) => ({ lang: s.lang, consent: s.consent }),
       onRehydrateStorage: () => (state) => {
         if (!state) return
         state.hydrated = true
@@ -1691,124 +1883,11 @@ export const useStore = create<State>()(
         if (!state.applications) state.applications = []
         if (!state.emergencyOffers) state.emergencyOffers = []
         if (!state.emergencyAssignments) state.emergencyAssignments = []
-        // heal sessions persisted before a problem/community was added
-        const healed = ensureAllCommunities(state.problems, state.communities)
-        if (healed !== state.communities) state.communities = healed
-        // heal stale sessions: drop removed problems, backfill missing AI analysis
-        const seedIds = new Set(PROBLEMS.map((p) => p.id))
-        const kept = state.problems.filter((p) => !PROBLEMS.find((sp) => sp.id === p.id && sp.hiddenFromDiscover && sp.reporterId === p.reporterId))
-        const backfilled = kept.map((p) => (p.ai === 'done' && p.analysis) || !seedIds.has(p.id) ? p : { ...p, ...runAiAnalysis(p, state.problems), ai: 'done' as const })
-        if (backfilled.some((p, i) => p !== kept[i])) state.problems = backfilled
-        // relocate stale sessions from the old demo region to Jharkhand
-        relocateToJharkhand(state as unknown as PersistedShape)
       },
-      version: 2,
-      /* v0 sessions stored the old demo region — migrate them on load. */
-      migrate: (persisted) => {
-        relocateToJharkhand(persisted as unknown as PersistedShape)
-        return persisted as never
-      },
+      version: 3,
     },
   ),
 )
-
-/* ───────────────── Region migration (old demo region → Jharkhand) ───────────────── */
-
-const REGION_PAIRS: [RegExp, string][] = [
-  [/Bidar → Kalaburagi, Karnataka/g, 'Dumka → Ranchi, Jharkhand'],
-  [/Pune Rural Hub \(Bhor \/ Mulshi\)/g, 'Ranchi Rural Hub (Angara / Bundu)'],
-  [/Bhor, Pune Rural/g, 'Bundu, Ranchi Rural'],
-  [/Dindori Rd, Nashik/g, 'Bundu Rd, Ranchi'],
-  [/Nashik, Maharashtra/g, 'Ranchi, Jharkhand'],
-  [/Dharwad, Karnataka/g, 'Dhanbad, Jharkhand'],
-  [/Nagpur, Maharashtra/g, 'Jamshedpur, Jharkhand'],
-  [/Baramati, Maharashtra/g, 'Bokaro, Jharkhand'],
-  [/Bidar, Karnataka/g, 'Dumka, Jharkhand'],
-  [/Osmanabad, Maharashtra/g, 'Hazaribagh, Jharkhand'],
-  [/Nashik, MH/g, 'Ranchi, JH'],
-  [/Dharwad, KA/g, 'Dhanbad, JH'],
-  [/Nagpur, MH/g, 'Jamshedpur, JH'],
-  [/Baramati, MH/g, 'Bokaro, JH'],
-  [/Bidar, KA/g, 'Dumka, JH'],
-  [/Osmanabad, MH/g, 'Hazaribagh, JH'],
-  [/Pune, MH/g, 'Ranchi, JH'],
-  [/Rahuri, MH/g, 'Ranchi, JH'],
-  [/Govt\. of Maharashtra/g, 'Govt. of Jharkhand'],
-  [/MPKV Rahuri/g, 'Birsa Agricultural University (BAU)'],
-  [/COEP Technological University/g, 'BIT Mesra, Ranchi'],
-  [/Walchand College Sangli/g, 'BIT Mesra, Ranchi'],
-  [/GGU Institute of Technology/g, 'BIT Mesra, Ranchi'],
-  [/NIT Warangal/g, 'NIT Jamshedpur'],
-  [/SGGS Nanded/g, 'NIT Jamshedpur'],
-  [/Nanded, MH/g, 'Jamshedpur, JH'],
-  [/Manipal Institute of Technology/g, 'BIT Mesra, Ranchi'],
-  [/Manipal, KA/g, 'Ranchi, JH'],
-  [/IIT Bombay/g, 'IIT (ISM) Dhanbad'],
-  [/Mumbai, MH/g, 'Dhanbad, JH'],
-  [/Dr\. PDKV Akola/g, 'Birsa Agricultural University (BAU)'],
-  [/Akola, MH/g, 'Ranchi, JH'],
-  [/Bengaluru, KA/g, 'Jamshedpur, JH'],
-  [/VIT Pune/g, 'Ranchi University'],
-  [/MIT Institute of Design/g, 'BIT Mesra, Ranchi'],
-  [/IISER Pune/g, 'Central University of Jharkhand'],
-  [/Dr\. DY Patil Medical College/g, 'RIMS Ranchi'],
-  [/AIIMS Nagpur/g, 'AIIMS Deoghar'],
-  [/nashikgrapes/g, 'ranchigrapes'],
-  [/phc\.bidar/g, 'phc.dumka'],
-  [/chc\.osmanabad/g, 'chc.hazaribagh'],
-  [/baramatifpo/g, 'bokarofpo'],
-  [/Nashik/g, 'Ranchi'],
-  [/Dharwad/g, 'Dhanbad'],
-  [/Nagpur/g, 'Jamshedpur'],
-  [/Baramati/g, 'Bokaro'],
-  [/Bidar/g, 'Dumka'],
-  [/Osmanabad/g, 'Hazaribagh'],
-  [/Kalaburagi/g, 'Ranchi'],
-  [/Bhor/g, 'Angara'],
-  [/Mulshi/g, 'Bundu'],
-  [/Rahuri/g, 'Ranchi'],
-  [/Maharashtra/g, 'Jharkhand'],
-  [/Karnataka/g, 'Jharkhand'],
-  [/Pune/g, 'Ranchi'],
-]
-
-type PersistedShape = {
-  currentUser?: { location: string; institution?: string; bio?: string } | null
-  users: { location: string; institution?: string; bio?: string }[]
-  problems: { location: string; description: string; existingAttempts?: string; contact?: string }[]
-  projects: { objective?: string; name?: string }[]
-  communities: { name?: string; purpose?: string; posts?: { text?: string }[]; events?: { place?: string }[]; resources?: { title?: string }[] }[]
-  notifications: { text?: string }[]
-}
-
-const migrateText = (s: string) => REGION_PAIRS.reduce((acc, [re, to]) => acc.replace(re, to), s)
-
-/* Rewrites any persisted old-region strings across users, problems, projects,
- * communities, notifications and reviews so existing demo sessions migrate. */
-function relocateToJharkhand(state: PersistedShape) {
-  const touch = <T extends object>(obj: T, keys: (keyof T)[]): T => {
-    let out = obj
-    let changed = false
-    for (const k of keys) {
-      const v = out[k]
-      if (typeof v === 'string') {
-        const nv = migrateText(v)
-        if (nv !== v) { changed = true; out = { ...out, [k]: nv } }
-      }
-    }
-    return changed ? out : obj
-  }
-  if (state.currentUser) state.currentUser = touch(state.currentUser, ['location', 'institution', 'bio'])
-  state.users = state.users.map((u) => touch(u, ['location', 'institution', 'bio']))
-  state.problems = state.problems.map((p) => touch(p, ['location', 'description', 'existingAttempts', 'contact']))
-  state.projects = state.projects.map((p) => touch(p, ['objective', 'name']))
-  state.communities = state.communities.map((c) =>
-    touch(c, ['name', 'purpose']) && touch(
-      { ...c, posts: c.posts?.map((p) => touch(p, ['text'])), events: c.events?.map((e) => touch(e, ['place'])), resources: c.resources?.map((r) => touch(r, ['title'])) } as typeof c,
-      ['name', 'purpose'],
-    ))
-  state.notifications = state.notifications.map((n) => touch(n, ['text']))
-}
 
 /* ───────────────── RBAC helpers ───────────────── */
 
@@ -1818,7 +1897,6 @@ export const isExpert = (r?: Role) => r === 'faculty'
 export const canSubmitProblem = (r?: Role) => isCommunity(r)
 export const canReview = (r?: Role) => r === 'faculty' || r === 'admin'
 export const canValidateSolution = (r?: Role) => isCommunity(r) || r === 'admin'
-export const canSeeSensitiveHealth = (r?: Role) => r === 'health_worker' || r === 'faculty' || r === 'admin'
 
 export const ROLE_LABEL: Record<Role, string> = {
   citizen: 'Community / Citizen', farmer: 'Farmer', health_worker: 'Healthcare Institution / Worker',

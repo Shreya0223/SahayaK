@@ -22,11 +22,11 @@ export default function SubmissionSuccess() {
     <div className="container-p flex min-h-[70vh] max-w-2xl flex-col items-center justify-center py-16 text-center">
       <Breadcrumbs items={[{ label: 'Submission success' }]} className="mb-6" />
       <div className="grid h-16 w-16 place-items-center rounded-full bg-pine-800 text-paper"><CheckCircle2 size={32} /></div>
-      <h1 className="mt-5 font-display text-3xl font-extrabold tracking-tight text-pine-900">Challenge submitted successfully</h1>
+      <h1 className="mt-5 font-display text-2xl font-extrabold leading-tight tracking-tight text-pine-900 sm:text-3xl">Challenge submitted successfully</h1>
       <p className="mt-2 text-sm text-pine-900/60">Your challenge has been recorded and analysed by AI. Save your tracking ID to follow its progress.</p>
 
       <div className="card mt-8 w-full p-6">
-        <div className="text-[11px] font-black uppercase tracking-widest text-pine-900/40">Tracking ID</div>
+        <div className="text-[11px] font-extrabold uppercase tracking-widest text-pine-900/40">Tracking ID</div>
         <div className="mt-2 flex items-center justify-center gap-3">
           <Hash size={18} className="text-pine-700" />
           <span className="font-mono text-2xl font-extrabold tracking-widest text-pine-900">{trackingId}</span>

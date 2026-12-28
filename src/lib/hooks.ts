@@ -40,11 +40,11 @@ export function useThrottledCallback<A extends unknown[]>(
   }, [wait])
 }
 
-const draftKey = (key: string) => `sahayak:draft:${key}`
+const draftKey = (userId: string, key: string) => `sahayak:draft:${userId || 'anon'}:${key}`
 
-export function readDraft<T>(key: string): { value: T; at: number } | null {
+export function readDraft<T>(userId: string, key: string): { value: T; at: number } | null {
   try {
-    const raw = localStorage.getItem(draftKey(key))
+    const raw = localStorage.getItem(draftKey(userId, key))
     if (!raw) return null
     const parsed = JSON.parse(raw) as { value: T; at: number }
     return parsed && typeof parsed === 'object' ? parsed : null
@@ -53,12 +53,12 @@ export function readDraft<T>(key: string): { value: T; at: number } | null {
   }
 }
 
-export function clearDraft(key: string) {
-  try { localStorage.removeItem(draftKey(key)) } catch { /* storage unavailable */ }
+export function clearDraft(userId: string, key: string) {
+  try { localStorage.removeItem(draftKey(userId, key)) } catch { /* storage unavailable */ }
 }
 
 /** Persists `value` to localStorage after a quiet period. Returns when it last saved. */
-export function useAutosave<T>(key: string, value: T, opts: { delay?: number; enabled?: boolean } = {}) {
+export function useAutosave<T>(userId: string, key: string, value: T, opts: { delay?: number; enabled?: boolean } = {}) {
   const { delay = 700, enabled = true } = opts
   const [savedAt, setSavedAt] = useState<number | null>(null)
   const serialized = JSON.stringify(value)
@@ -68,14 +68,14 @@ export function useAutosave<T>(key: string, value: T, opts: { delay?: number; en
     if (first.current) { first.current = false; return }
     const t = setTimeout(() => {
       try {
-        localStorage.setItem(draftKey(key), JSON.stringify({ value, at: Date.now() }))
+        localStorage.setItem(draftKey(userId, key), JSON.stringify({ value, at: Date.now() }))
         setSavedAt(Date.now())
       } catch { /* quota / private mode — autosave is best-effort */ }
     }, delay)
     return () => clearTimeout(t)
     // `serialized` covers every meaningful change; `value` itself is a fresh object each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, serialized, delay, enabled])
+  }, [userId, key, serialized, delay, enabled])
   return { savedAt }
 }
 

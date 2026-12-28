@@ -7,6 +7,10 @@ interface ImportMetaEnv {
   readonly VITE_SUPABASE_ANON_KEY?: string
   /** Optional override for the Supabase OAuth (Google) redirect URL. */
   readonly VITE_AUTH_REDIRECT_URL?: string
+  /** "true" enables the seeded demo accounts. Off by default in production. */
+  readonly VITE_DEMO_MODE?: string
+  /** Google Analytics measurement ID; analytics is disabled when unset. */
+  readonly VITE_GA_MEASUREMENT_ID?: string
 }
 
 interface ImportMeta {

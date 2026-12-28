@@ -54,7 +54,7 @@ export default function ProblemCommunityPage() {
   const members = com.memberIds.map((m) => users.find((u) => u.id === m)).filter(Boolean) as NonNullable<typeof users[number]>[]
 
   const submitPost = () => {
-    if (!currentUser) { navigate('/auth'); return }
+    if (!currentUser) { navigate('/login'); return }
     if (!draft.trim()) return
     if (!isMember) { joinCommunity(com.id) }
     addCommunityPost(com.id, kind, draft)
@@ -72,7 +72,7 @@ export default function ProblemCommunityPage() {
         <div className="bg-gradient-to-r from-pine-900 to-royal-800 px-6 py-5 text-paper">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
-              <p className="text-[10px] font-black uppercase tracking-widest text-paper/60">
+              <p className="text-[10px] font-extrabold uppercase tracking-widest text-paper/60">
                 {com.domain === 'agri' ? '🌾 Agriculture community' : '🏥 Healthcare community'} · born from a reported problem
               </p>
               <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">{com.name}</h1>
@@ -106,7 +106,7 @@ export default function ProblemCommunityPage() {
         {/* linked problem strip */}
         {problem && (
           <div className="flex flex-wrap items-center gap-3 border-b border-pine-900/10 bg-pine-50/70 px-6 py-3">
-            <span className="text-[10px] font-black uppercase tracking-widest text-pine-900/45">Origin problem</span>
+            <span className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/45">Origin problem</span>
             <Link to={`/problem/${problem.id}`} className="min-w-0 flex-1 truncate text-sm font-bold text-pine-900 hover:underline">
               {problem.title}
             </Link>
@@ -160,7 +160,7 @@ export default function ProblemCommunityPage() {
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-pine-900/60">Sign in to post, RSVP and get updates from this circle.</p>
-                <Link to="/auth" className="btn-primary px-4 py-2 text-xs">Sign in to participate</Link>
+                <Link to="/login" className="btn-primary px-4 py-2 text-xs">Sign in to participate</Link>
               </div>
             )}
           </div>
@@ -184,7 +184,7 @@ export default function ProblemCommunityPage() {
                       </div>
                       <p className="mt-1.5 text-[13.5px] leading-relaxed text-pine-900/75">{p.text}</p>
                       <button
-                        onClick={() => currentUser ? likeOnce(com.id, p.id) : navigate('/auth')}
+                        onClick={() => currentUser ? likeOnce(com.id, p.id) : navigate('/login')}
                         aria-pressed={liked} aria-label={liked ? 'Unlike post' : 'Like post'}
                         className={cx('mt-2 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors',
                           liked ? 'bg-rose-50 text-rose-600' : 'text-pine-900/45 hover:bg-pine-900/5')}
@@ -216,7 +216,7 @@ export default function ProblemCommunityPage() {
                         <Users2 size={11} /> {e.rsvps.length} going
                       </span>
                       <button
-                        onClick={() => currentUser ? rsvpOnce(com.id, e.id) : navigate('/auth')}
+                        onClick={() => currentUser ? rsvpOnce(com.id, e.id) : navigate('/login')}
                         className={cx('rounded-full px-3 py-1 text-[11px] font-bold',
                           going ? 'bg-pine-800 text-paper' : 'bg-pine-900/5 text-pine-900/70 hover:bg-pine-900/10')}
                       >

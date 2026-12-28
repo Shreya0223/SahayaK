@@ -21,6 +21,14 @@ export const isSupabaseConfigured = Boolean(
   import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY,
 )
 
+/* A production build must point at a real Supabase project. Fail loudly instead
+ * of silently falling back to the demo credentials. */
+if (import.meta.env.PROD && !isSupabaseConfigured) {
+  throw new Error(
+    'Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for this deployment.',
+  )
+}
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
     /* Supabase now also backs Google OAuth, so the session must persist and be
@@ -37,5 +45,15 @@ export const emailRedirectTo = () => `${window.location.origin}/auth`
 
 /* Where Supabase OAuth (Google) should redirect back to, on any host. Configurable
  * via VITE_AUTH_REDIRECT_URL so deployments can point at a dedicated callback. */
-export const authRedirectTo = () =>
-  import.meta.env.VITE_AUTH_REDIRECT_URL ?? `${window.location.origin}`
+export const authRedirectTo = () => {
+  const configured = import.meta.env.VITE_AUTH_REDIRECT_URL
+  const fallback = `${window.location.origin}`
+  if (!configured) return fallback
+  try {
+    const url = new URL(configured, window.location.origin)
+    // An allow-listed redirect may only point at this site; never an open redirect.
+    return url.origin === window.location.origin ? url.toString() : fallback
+  } catch {
+    return fallback
+  }
+}

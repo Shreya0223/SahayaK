@@ -81,11 +81,12 @@ export default function ProjectWorkspace() {
 
   const isMember = !!currentUser && project.team.includes(currentUser.id)
   const isFaculty = currentUser?.role === 'faculty' || currentUser?.role === 'admin'
-  const isCommunityUser = !!currentUser && (currentUser.role === 'citizen' || currentUser.role === 'farmer' || currentUser.role === 'health_worker')
   const isReporter = currentUser?.id === problem?.reporterId
+  const isProjectLead = !!currentUser && project.team[0] === currentUser.id
 
   const stageIdx = STAGES.indexOf(project.stage)
-  const canValidate = isCommunityUser || isReporter
+  const canValidate = isReporter
+  const canSetOutcome = isReporter || isFaculty || isProjectLead
 
   const avg = (arr: number[]) => arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1) : null
 
@@ -120,7 +121,7 @@ export default function ProjectWorkspace() {
             </span>
             {project.improvementCount! > 0 && <span className="chip bg-peach-100 text-pine-900">Improve loop ×{project.improvementCount}</span>}
           </div>
-          <h1 className="mt-2 text-2xl font-black tracking-tight text-ink sm:text-3xl">{project.name}</h1>
+          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{project.name}</h1>
           {problem && (
             <Link to={`/problem/${problem.id}`} className="link mt-1 inline-flex items-center gap-1 text-xs">
               From problem: {problem.title.slice(0, 80)}… <ArrowRight size={12} />
@@ -150,7 +151,7 @@ export default function ProjectWorkspace() {
         <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
           {STAGES.map((s, i) => (
             <div key={s} className="text-center">
-              <div className={cx('mx-auto grid h-8 w-8 place-items-center rounded-full text-xs font-black',
+              <div className={cx('mx-auto grid h-8 w-8 place-items-center rounded-full text-xs font-extrabold',
                 i < stageIdx ? 'bg-pine-800 text-white' : i === stageIdx ? 'bg-pine-800 text-white ring-4 ring-pine-200' : 'bg-pine-900/5 text-pine-900/45')}>
                 {i < stageIdx ? '✓' : i + 1}
               </div>
@@ -334,7 +335,7 @@ export default function ProjectWorkspace() {
               {myMilestones.map((m, i) => (
                 <div key={m.id} className="relative flex gap-4 pb-6 last:pb-0">
                   {i < myMilestones.length - 1 && <span className="absolute left-[13px] top-7 h-full w-0.5 bg-pine-900/10" />}
-                  <span className={cx('z-10 grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-black',
+                  <span className={cx('z-10 grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-extrabold',
                     m.status === 'done' ? 'bg-pine-800 text-white' : m.status === 'active' ? 'bg-peach-300 text-white' : 'bg-pine-900/10 text-pine-900/55')}>
                     {m.status === 'done' ? '✓' : m.status === 'active' ? '●' : '○'}
                   </span>
@@ -578,8 +579,11 @@ export default function ProjectWorkspace() {
                         ['🟡', 'Partially Solved', 'Helpful, more work needed'],
                         ['🔴', 'Needs Improvement', 'Returns to development'],
                       ] as const).map(([ic, label, desc]) => (
-                        <button key={label} disabled={!isFaculty && !canValidate}
-                          onClick={() => setSolutionStatus(project.id, label)}
+                        <button key={label} disabled={!canSetOutcome}
+                          onClick={async () => {
+                            const res = await setSolutionStatus(project.id, label)
+                            useStore.getState().setToast(res.message, res.ok ? 'success' : 'error')
+                          }}
                           className={cx('rounded-xl border p-3.5 text-left transition disabled:opacity-40',
                             project.solutionStatus === label ? 'border-pine-700 bg-pine-50 ring-1 ring-pine-700' : 'border-pine-900/10 hover:border-pine-900/20')}>
                           <div className="text-lg">{ic}</div>
@@ -596,8 +600,8 @@ export default function ProjectWorkspace() {
                         <button className="btn-primary px-3 py-1.5 text-xs" onClick={() => reopenImprovement(project.id)}>Trigger improve loop</button>
                       </div>
                     )}
-                    {!isFaculty && !canValidate && (
-                      <p className="mt-2 text-[11px] text-pine-900/45">Only the reporting community and admins can set the final status. Experts approve the technical/domain side.</p>
+                    {!canSetOutcome && (
+                      <p className="mt-2 text-[11px] text-pine-900/45">Only the reporter, project lead, experts or admins can set the final status.</p>
                     )}
                   </div>
                 </>
@@ -610,19 +614,19 @@ export default function ProjectWorkspace() {
                 <h2 className="text-sm font-extrabold text-ink">Feedback summary</h2>
                 <div className="mt-3 grid gap-3 sm:grid-cols-4">
                   <div className="rounded-xl bg-pine-50 p-3 text-center">
-                    <div className="text-xl font-black text-pine-700">{avg(myFeedback.map((f) => f.rating))}</div>
+                    <div className="text-xl font-extrabold text-pine-700">{avg(myFeedback.map((f) => f.rating))}</div>
                     <div className="text-[10px] font-bold uppercase text-pine-900/45">Avg rating</div>
                   </div>
                   <div className="rounded-xl bg-pine-900/[0.04] p-3 text-center">
-                    <div className="text-xl font-black text-ink">{avg(myFeedback.map((f) => f.answers.useful))}</div>
+                    <div className="text-xl font-extrabold text-ink">{avg(myFeedback.map((f) => f.answers.useful))}</div>
                     <div className="text-[10px] font-bold uppercase text-pine-900/45">Useful</div>
                   </div>
                   <div className="rounded-xl bg-pine-900/[0.04] p-3 text-center">
-                    <div className="text-xl font-black text-ink">{avg(myFeedback.map((f) => f.answers.easy))}</div>
+                    <div className="text-xl font-extrabold text-ink">{avg(myFeedback.map((f) => f.answers.easy))}</div>
                     <div className="text-[10px] font-bold uppercase text-pine-900/45">Easy to use</div>
                   </div>
                   <div className="rounded-xl bg-pine-900/[0.04] p-3 text-center">
-                    <div className="text-xl font-black text-ink">{avg(myFeedback.map((f) => f.answers.addresses))}</div>
+                    <div className="text-xl font-extrabold text-ink">{avg(myFeedback.map((f) => f.answers.addresses))}</div>
                     <div className="text-[10px] font-bold uppercase text-pine-900/45">Addresses problem</div>
                   </div>
                 </div>

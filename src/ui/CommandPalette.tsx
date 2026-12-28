@@ -81,15 +81,15 @@ export default function CommandPalette() {
       run: () => go(`/problem/${p.id}`),
       keywords: `${p.description} ${p.location}`,
     }))
-    const projectItems: Item[] = projects.slice(0, 40).map((prj) => ({
+    const projectItems: Item[] = currentUser ? projects.slice(0, 40).map((prj) => ({
       id: `prj-${prj.id}`,
       group: 'Projects',
       label: prj.name,
       hint: `${prj.stage} · ${prj.stageProgress}%`,
       icon: <Wrench size={15} />,
       run: () => go(`/project/${prj.id}`),
-    }))
-    const people: Item[] = users.slice(0, 60).map((u) => ({
+    })) : []
+    const people: Item[] = currentUser ? users.slice(0, 60).map((u) => ({
       id: `u-${u.id}`,
       group: 'People',
       label: u.name,
@@ -99,7 +99,7 @@ export default function CommandPalette() {
         window.dispatchEvent(new CustomEvent('sahayak:portfolio', { detail: u.id }))
         setOpen(false)
       },
-    }))
+    })) : []
     return [...pages, ...problemItems, ...projectItems, ...people]
   }, [go, problems, projects, users, currentUser])
 
@@ -193,7 +193,7 @@ export default function CommandPalette() {
           )}
           {Object.entries(grouped).map(([group, list]) => (
             <div key={group}>
-              <div className="px-4 pb-1 pt-2 text-[10px] font-black uppercase tracking-widest text-pine-900/35">{group}</div>
+              <div className="px-4 pb-1 pt-2 text-[10px] font-extrabold uppercase tracking-widest text-pine-900/35">{group}</div>
               {list.map((it) => {
                 flatIndex += 1
                 const idx = flatIndex

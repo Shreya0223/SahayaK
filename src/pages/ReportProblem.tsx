@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { BrainCircuit, CheckCircle2, Copy, Info, MapPin, RotateCcw, Save, ShieldAlert, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BrainCircuit, CheckCircle2, Copy, Info, MapPin, RotateCcw, Save, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 import { useStore, runAiAnalysis } from '@/data/store'
 import { transitionReportPhase } from '@/data/machines'
-import { cx } from '@/ui/common'
+import { Alert, cx, Quote } from '@/ui/common'
 import { useConfirm } from '@/ui/ConfirmDialog'
 import { clearDraft as clearDraftLocal, readDraft, useAutosave, useThrottledCallback } from '@/lib/hooks'
 import { email as emailRule, maxLen, minLen, phone, range, required, validateFields } from '@/lib/validation'
@@ -52,6 +52,18 @@ const URGENCIES: { v: Urgency; label: string }[] = [
   { v: 'low', label: 'Low' }, { v: 'medium', label: 'Medium' }, { v: 'high', label: 'High' }, { v: 'critical', label: 'Critical' },
 ]
 
+type ReportDraft = {
+  title: string
+  description: string
+  domain: DomainId
+  category?: string
+  location: string
+  urgency: Urgency
+  peopleAffected: number
+  existingAttempts: string
+  contact?: string
+}
+
 export default function ReportProblem() {
   const currentUser = useStore((s) => s.currentUser)
   const addProblem = useStore((s) => s.addProblem)
@@ -82,21 +94,23 @@ export default function ReportProblem() {
   const [duplicateAck, setDuplicateAck] = useState(false)
   const [copiedTracking, setCopiedTracking] = useState(false)
   const submitGuard = useSubmitGuard<Problem>()
-  const [restorable, setRestorable] = useState<NonNullable<ReturnType<typeof useStore.getState>>['draft'] | null>(null)
+  const [restorable, setRestorable] = useState<ReportDraft | null>(null)
   const confirm = useConfirm()
 
+  // Contact is never autosaved; drafts stay scoped to the signed-in user.
   const draftPayload = useMemo(() => ({
     title, description, domain, category, location, urgency, peopleAffected: Number(people) || 0,
-    existingAttempts: attempts, contact,
-  }), [title, description, domain, category, location, urgency, people, attempts, contact])
+    existingAttempts: attempts,
+  }), [title, description, domain, category, location, urgency, people, attempts])
 
-  const { savedAt } = useAutosave('report-problem', draftPayload, { enabled: phase === 'form' })
+  const draftUserId = currentUser?.id ?? 'anon'
+  const { savedAt } = useAutosave(draftUserId, 'report-problem', draftPayload, { enabled: phase === 'form' })
 
   // Offer a previously saved draft instead of silently overwriting the form.
   useEffect(() => {
-    const saved = readDraft<typeof draftPayload>('report-problem')?.value
+    const saved = readDraft<typeof draftPayload>(draftUserId, 'report-problem')?.value
     const d = saved ?? useStore.getState().draft
-    if (d && (d.title || d.description)) setRestorable(d as typeof draftPayload)
+    if (d && (d.title || d.description)) setRestorable(d as ReportDraft)
     // Only on mount — later saves must not pop the banner back up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -105,9 +119,10 @@ export default function ReportProblem() {
     const d = restorable
     if (!d) return
     setTitle(d.title); setDescription(d.description); setDomain(d.domain)
-    setCategory((d as { category?: string }).category ?? CATEGORIES[d.domain][0])
+    setCategory(d.category ?? CATEGORIES[d.domain][0])
     setLocation(d.location); setUrgency(d.urgency); setPeople(String(d.peopleAffected))
-    setAttempts(d.existingAttempts); setContact(d.contact)
+    setAttempts(d.existingAttempts)
+    if (d.contact) setContact(d.contact)
     setRestorable(null)
   }
 
@@ -120,7 +135,7 @@ export default function ReportProblem() {
     setTitle(''); setDescription(''); setLocation(''); setAttempts(''); setContact(''); setPeople('200')
     setAttachments([]); setErrors({}); setRestorable(null); setStep(0); setDuplicateAck(false)
     useStore.getState().clearDraft()
-    clearDraftLocal('report-problem')
+    clearDraftLocal(draftUserId, 'report-problem')
     useStore.getState().setToast('Draft discarded', 'info')
   }
 
@@ -129,7 +144,7 @@ export default function ReportProblem() {
     setLocation('Bundu, Ranchi Rural')
   }
   const duplicatesPreview = useMemo(
-    () => runAiAnalysis(draftPayload, allProblems).duplicates,
+    () => runAiAnalysis({ ...draftPayload, contact: '' }, allProblems).duplicates,
     [draftPayload, allProblems],
   )
   const piiFindings = useMemo(() => containsPersonalData(`${title} ${description}`), [title, description])
@@ -166,7 +181,7 @@ export default function ReportProblem() {
 
   const submit = async () => {
     setSubmitError(null)
-    if (!currentUser) { navigate('/auth'); return }
+    if (!currentUser) { navigate('/login'); return }
     if (!runStepValidation(0) || !runStepValidation(1) || !runStepValidation(3)) {
       setStep(0)
       useStore.getState().setToast('Please fix the highlighted fields before submitting', 'error')
@@ -181,6 +196,10 @@ export default function ReportProblem() {
       p.reporterId === currentUser.id && p.title.trim().toLowerCase() === cleanTitle.toLowerCase())
     if (duplicateTitle) {
       setSubmitError(`You already reported this issue (${duplicateTitle.trackingId ?? duplicateTitle.id}). Open it instead of submitting again.`)
+      return
+    }
+    if (domain === 'health' && piiFindings.length > 0) {
+      setSubmitError(`Remove personal data before submitting: ${piiFindings.join(', ')}.`)
       return
     }
     const limit = clientRateLimit('problem_submit')
@@ -201,7 +220,7 @@ export default function ReportProblem() {
         contact: sanitizeText(contact, 160),
       })
       useStore.getState().clearDraft()
-      clearDraftLocal('report-problem')
+      clearDraftLocal(draftUserId, 'report-problem')
       setNewId(p.id)
       setPhase(transitionReportPhase(phase, 'SUBMIT'))
       return p
@@ -267,7 +286,7 @@ export default function ReportProblem() {
           <p className="mt-1 text-sm text-pine-900/55">Admins and matched students have been notified. Here's what the AI understood.</p>
         </div>
         <div className="card mt-8 p-6">
-          <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-pine-700">
+          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest text-pine-700">
             <BrainCircuit size={14} /> AI Challenge Intelligence
           </div>
           <div className="mt-4 grid gap-4 sm:grid-cols-3">
@@ -276,14 +295,14 @@ export default function ReportProblem() {
             <div><div className="text-[11px] font-bold uppercase text-pine-900/40">Priority</div><div className="mt-0.5 font-extrabold text-rose-700">{analysis.priority}</div></div>
           </div>
           <div className="mt-4"><div className="text-[11px] font-bold uppercase text-pine-900/40">Required skills identified</div><div className="mt-1.5 text-sm font-semibold text-pine-900/75">{analysis.requiredSkills.join(' · ')}</div></div>
-          <div className="mt-4 rounded-2xl bg-pine-100 p-4 text-sm leading-relaxed text-pine-900">
-            {analysis.recommendation} <b>AI recommends; humans validate.</b>
-          </div>
+          <Quote className="mt-4">
+            {analysis.recommendation} <b className="font-semibold">AI recommends; humans validate.</b>
+          </Quote>
         </div>
         {submittedProblem?.trackingId && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-pine-700/20 bg-pine-100/70 px-4 py-3">
             <div>
-              <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/45">Your tracking ID</div>
+              <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/45">Your tracking ID</div>
               <div className="font-mono text-lg font-extrabold tracking-wider text-pine-900">{submittedProblem.trackingId}</div>
             </div>
             <button
@@ -301,7 +320,7 @@ export default function ReportProblem() {
 
         {attachments.length > 0 && (
           <div className="card mt-4 p-4">
-            <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/45">Attachments</div>
+            <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/45">Attachments</div>
             <ul className="mt-2 space-y-2">
               {attachments.map((a) => (
                 <li key={a.id} className="flex items-center justify-between gap-2 text-xs">
@@ -335,7 +354,7 @@ export default function ReportProblem() {
   return (
     <div className="container-p max-w-3xl py-8">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="chip border border-pine-700/20 bg-pine-100 px-3 py-1.5 text-pine-800">🛡️ {t('report.badge')}</span>
+        <span className="chip border border-pine-700/20 bg-pine-100 px-3 py-1.5 text-pine-800"><ShieldCheck size={14} aria-hidden /> {t('report.badge')}</span>
         <div className="flex items-center gap-2 text-[11px] font-semibold text-pine-900/45">
           {savedAt ? (
             <span className="flex items-center gap-1 text-pine-700" aria-live="polite">
@@ -349,7 +368,7 @@ export default function ReportProblem() {
           </button>
         </div>
       </div>
-      <h1 className="mt-4 font-display text-4xl font-extrabold tracking-tight text-pine-900">{t('report.title')}</h1>
+      <h1 className="mt-4 font-display text-2xl font-extrabold leading-tight tracking-tight text-pine-900 sm:text-3xl">{t('report.title')}</h1>
 
       {restorable && (
         <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-pine-700/20 bg-pine-100/70 px-4 py-3 text-sm text-pine-900">
@@ -368,7 +387,7 @@ export default function ReportProblem() {
 
       {/* demo presets */}
       <div className="mt-5 flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-black uppercase tracking-widest text-pine-900/40">{t('report.presets')}</span>
+        <span className="text-[11px] font-extrabold uppercase tracking-widest text-pine-900/40">{t('report.presets')}</span>
         {PRESETS.map((p) => (
           <button
             key={p.label}
@@ -388,7 +407,7 @@ export default function ReportProblem() {
         {/* step header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-pine-900 text-[13px] font-black text-paper">{step + 1}</span>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-pine-900 text-[13px] font-extrabold text-paper">{step + 1}</span>
             <h2 className="font-display text-xl font-extrabold text-pine-900">{t(STEP_KEYS[step])}</h2>
           </div>
           <span className="text-[12px] font-semibold text-pine-900/45">{t('report.step')} {step + 1} {t('report.of')} {STEP_KEYS.length}</span>
@@ -532,7 +551,7 @@ export default function ReportProblem() {
           {step === 3 && (
             <div className="space-y-4">
               <div className="rounded-2xl bg-pine-900/[0.04] p-4">
-                <div className="text-[11px] font-black uppercase tracking-widest text-pine-900/40">{t('report.review')}</div>
+                <div className="text-[11px] font-extrabold uppercase tracking-widest text-pine-900/40">{t('report.review')}</div>
                 <div className="mt-2 text-sm font-extrabold text-pine-900">{title || '(no title yet)'}</div>
                 <p className="mt-1 line-clamp-3 text-[13px] text-pine-900/60">{description}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-pine-900/50">
@@ -547,7 +566,7 @@ export default function ReportProblem() {
 
               {duplicatesPreview.length > 0 && (
                 <div className="rounded-2xl border border-peach-300 bg-peach-50 p-4">
-                  <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-pine-900">
+                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-pine-900">
                     <ShieldAlert size={14} /> Possible duplicate
                   </div>
                   <p className="mt-1 text-[12px] leading-relaxed text-pine-900/70">
@@ -592,22 +611,20 @@ export default function ReportProblem() {
           )}
         </div>
 
-        {submitError && (
-          <p role="alert" className="mt-4 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] font-semibold text-rose-700">
-            {submitError}
-          </p>
-        )}
+        {submitError && <Alert tone="error" className="mt-4">{submitError}</Alert>}
 
         {/* footer */}
-        <div className="mt-7 flex items-center justify-between gap-3 border-t border-pine-900/10 pt-5">
-          <button className="btn-ghost" disabled={step === 0} onClick={() => setStep((s) => s - 1)}>← {t('report.back')}</button>
-          <div className="flex items-center gap-1.5">
+        <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-pine-900/10 pt-5">
+          <button className="btn-ghost" disabled={step === 0} onClick={() => setStep((s) => s - 1)}>
+            <ArrowLeft size={15} aria-hidden /> {t('report.back')}
+          </button>
+          <div className="hidden items-center gap-1.5 sm:flex" aria-hidden>
             {STEP_KEYS.map((_, i) => (
               <span key={i} className={cx('h-2 rounded-full transition-all', i === step ? 'w-6 bg-pine-800' : 'w-2 bg-pine-900/15')} />
             ))}
           </div>
           {step < STEP_KEYS.length - 1 ? (
-            <button className="btn-primary" disabled={!canNext} onClick={nextStep}>{t('report.next')} →</button>
+            <button className="btn-primary" disabled={!canNext} onClick={nextStep}>{t('report.next')} <ArrowRight size={15} aria-hidden /></button>
           ) : (
             <button className="btn-primary" disabled={!consent || !title || !description || submitGuard.pending} onClick={submitOnce}>
               {submitGuard.pending ? 'Submitting…' : t('report.submit')}

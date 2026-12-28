@@ -1,14 +1,22 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStore } from '@/data/store'
 import { PROBLEMS, PROJECTS, USERS } from '@/data/seed'
 import { assessFeasibility } from './feasibility'
 import type { FeasibilityInput } from '@/data/types'
+
+const rpcMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/supabase', () => ({ supabase: { rpc: rpcMock } }))
 
 const original = useStore.getState()
 const admin = USERS.find((u) => u.role === 'admin')!
 const faculty = USERS.find((u) => u.role === 'faculty')!
 const industry = USERS.find((u) => u.role === 'industry')!
 const citizen = USERS.find((u) => u.id === 'u_farmer3')!
+
+beforeEach(() => {
+  rpcMock.mockReset()
+  rpcMock.mockResolvedValue({ data: null, error: null })
+})
 
 afterEach(() => {
   useStore.setState({
@@ -70,7 +78,7 @@ describe('feasibility assessment', () => {
     expect(heavy.recommendations.join(' ')).toMatch(/technical spike|Phase the budget/i)
   })
 
-  it('lets the team generate a report but blocks self-review', () => {
+  it('lets the team generate a report but blocks self-review', async () => {
     const project = PROJECTS[0]
     const member = USERS.find((u) => u.id === project.team[0])!
     useStore.setState({ currentUser: member, feasibilityReports: [] })
@@ -80,12 +88,16 @@ describe('feasibility assessment', () => {
     expect(report.overall).toBeGreaterThan(0)
     expect(report.reviews).toHaveLength(0)
 
-    expect(useStore.getState().reviewFeasibility(report.id, 'endorsed', 'Looks reasonable.').ok).toBe(false)
+    expect((await useStore.getState().reviewFeasibility(report.id, 'endorsed', 'Looks reasonable.')).ok).toBe(false)
 
     useStore.setState({ currentUser: faculty })
-    expect(useStore.getState().reviewFeasibility(report.id, 'endorsed', '').ok).toBe(false)
-    const reviewed = useStore.getState().reviewFeasibility(report.id, 'concerns', 'Confirm the cold-room maintenance contract before funding.')
+    expect((await useStore.getState().reviewFeasibility(report.id, 'endorsed', '')).ok).toBe(false)
+    expect(rpcMock).not.toHaveBeenCalled()
+    const reviewed = await useStore.getState().reviewFeasibility(report.id, 'concerns', 'Confirm the cold-room maintenance contract before funding.')
     expect(reviewed.ok).toBe(true)
+    expect(rpcMock).toHaveBeenCalledWith('review_feasibility', {
+      p_report: report.id, p_decision: 'concerns', p_note: 'Confirm the cold-room maintenance contract before funding.',
+    })
     expect(useStore.getState().feasibilityReports[0].reviews[0].decision).toBe('concerns')
   })
 
@@ -120,16 +132,19 @@ describe('innovation marketplace applications', () => {
     }).ok).toBe(false)
   })
 
-  it('restricts decisions to admins and notifies the applicant', () => {
+  it('restricts decisions to admins and notifies the applicant', async () => {
     useStore.setState({ currentUser: industry, applications: [] })
     const id = useStore.getState().applyToChallenge({
       problemId: challenge.id, kind: 'collaboration', message: 'We would like to co-design the distribution with a local NGO.',
     }).id!
 
-    expect(useStore.getState().decideApplication(id, 'accepted').ok).toBe(false)
+    expect((await useStore.getState().decideApplication(id, 'accepted')).ok).toBe(false)
     useStore.setState({ currentUser: admin })
-    expect(useStore.getState().decideApplication(id, 'declined').ok).toBe(false)
-    expect(useStore.getState().decideApplication(id, 'declined', 'Out of scope for this district.').ok).toBe(true)
+    expect((await useStore.getState().decideApplication(id, 'declined')).ok).toBe(false)
+    expect((await useStore.getState().decideApplication(id, 'declined', 'Out of scope for this district.')).ok).toBe(true)
+    expect(rpcMock).toHaveBeenCalledWith('decide_marketplace_application', {
+      p_application: id, p_decision: 'declined', p_note: 'Out of scope for this district.',
+    })
     const app = useStore.getState().applications[0]
     expect(app.status).toBe('declined')
     expect(app.adminNote).toMatch(/Out of scope/)
@@ -179,19 +194,33 @@ describe('disaster response mode', () => {
     expect(p.location).not.toMatch(/\d{6}/)
   })
 
-  it('restricts status changes to the reporter, an assigned responder or an admin', () => {
+  it('restricts status changes to the reporter, an assigned responder or an admin', async () => {
     const p = reportEmergency()
     useStore.setState({ currentUser: industry })
-    expect(useStore.getState().updateEmergencyStatus(p.id, 'responding').ok).toBe(false)
+    expect((await useStore.getState().updateEmergencyStatus(p.id, 'responding')).ok).toBe(false)
 
     useStore.setState({ currentUser: admin })
-    expect(useStore.getState().assignResponder(p.id, industry.id, 'Logistics partner').ok).toBe(true)
-    expect(useStore.getState().assignResponder(p.id, industry.id).ok).toBe(false)
+    expect((await useStore.getState().assignResponder(p.id, industry.id, 'Logistics partner')).ok).toBe(true)
+    expect(rpcMock).toHaveBeenCalledWith('assign_emergency_responder', {
+      p_problem: p.id, p_user: industry.id, p_role: 'Logistics partner',
+    })
+    expect((await useStore.getState().assignResponder(p.id, industry.id)).ok).toBe(false)
     expect(useStore.getState().notifications.some((n) => n.userId === industry.id)).toBe(true)
 
     useStore.setState({ currentUser: industry })
-    expect(useStore.getState().updateEmergencyStatus(p.id, 'responding').ok).toBe(true)
+    expect((await useStore.getState().updateEmergencyStatus(p.id, 'responding')).ok).toBe(true)
+    expect(rpcMock).toHaveBeenCalledWith('update_emergency_status', { p_problem: p.id, p_status: 'responding' })
     expect(useStore.getState().problems.find((x) => x.id === p.id)?.emergency?.status).toBe('responding')
+  })
+
+  it('does not apply an emergency status locally when the server rejects it', async () => {
+    const p = reportEmergency()
+    useStore.setState({ currentUser: citizen })
+    rpcMock.mockResolvedValueOnce({ data: null, error: { message: 'invalid emergency status' } })
+    const res = await useStore.getState().updateEmergencyStatus(p.id, 'responding')
+    expect(res.ok).toBe(false)
+    expect(res.message).toBe('invalid emergency status')
+    expect(useStore.getState().problems.find((x) => x.id === p.id)?.emergency?.status).toBe('reported')
   })
 
   it('records validated help offers attached to an incident', () => {

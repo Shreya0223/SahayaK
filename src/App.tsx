@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import type { ReactElement } from 'react'
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
 import {
   Award, Bell, ChevronDown, Compass, FilePlus2, Grid3x3, Headset, Home, LayoutDashboard,
   LogOut, MessagesSquare, MapPin, Target, Users, Eye, Layers, Briefcase, Wrench, UserRound,
-  Search, PanelLeftClose, CheckCircle2, TriangleAlert, Undo2, Gift, Store, Siren, Loader2,
+  Search, PanelLeftClose, CheckCircle2, TriangleAlert, Undo2, Gift, Store, Siren, Loader2, X,
 } from 'lucide-react'
 import { useStore, ROLE_HOME, ROLE_LABEL } from '@/data/store'
 import { useAuth } from '@/lib/auth'
+import { DEMO_MODE } from '@/lib/flags'
 import { Avatar, cx } from '@/ui/common'
 import { LogoMark } from '@/ui/Logo'
 import { ScrollProgress, BackToTop } from '@/ui/ScrollWidgets'
@@ -24,45 +25,48 @@ import ConsentManager, { openConsentManager } from '@/ui/ConsentManager'
 import { installGlobalErrorHandlers } from '@/lib/monitoring'
 import { LANGS, useT } from '@/i18n'
 
+/* Above-the-fold pages stay in the main bundle; every other route loads on demand. */
 import Landing from '@/pages/Landing'
-import Auth from '@/pages/Auth'
 import Login from '@/pages/Login'
 import HomePage from '@/pages/Home'
-import Onboarding from '@/pages/Onboarding'
-import ReportProblem from '@/pages/ReportProblem'
-import ProblemDetail from '@/pages/ProblemDetail'
-import Discover from '@/pages/Discover'
-import StudentDashboard from '@/pages/StudentDashboard'
-import CommunityDashboard from '@/pages/CommunityDashboard'
-import ProjectWorkspace from '@/pages/ProjectWorkspace'
-import ExpertConsole from '@/pages/ExpertConsole'
-import IndustryConsole from '@/pages/IndustryConsole'
-import AdminDashboard from '@/pages/AdminDashboard'
-import KnowledgeGround from '@/pages/KnowledgeGround'
-import Marketplace from '@/pages/Marketplace'
-import Emergency from '@/pages/Emergency'
-import MyProjects from '@/pages/MyProjects'
-import Teams from '@/pages/Teams'
-import Impact from '@/pages/Impact'
-import Notifications from '@/pages/Notifications'
-import Profile from '@/pages/Profile'
-import Blueprints from '@/pages/Blueprints'
-import ChallengeMap from '@/pages/ChallengeMap'
-import Matches from '@/pages/Matches'
-import Grants from '@/pages/Grants'
-import WorkspaceHub from '@/pages/WorkspaceHub'
-import ProblemCommunityPage from '@/pages/ProblemCommunityPage'
-import VoiceHelpline from '@/pages/VoiceHelpline'
 import AiAdvisor from '@/ui/AiAdvisor'
 import CookieConsent from '@/ui/CookieConsent'
 import Analytics from '@/ui/Analytics'
-import About from '@/pages/About'
-import Contact from '@/pages/Contact'
-import Partners from '@/pages/Partners'
-import NotFound from '@/pages/NotFound'
-import SubmissionSuccess from '@/pages/SubmissionSuccess'
-import Referrals from '@/pages/Referrals'
-import Privacy from '@/pages/Privacy'
+
+const Onboarding = lazy(() => import('@/pages/Onboarding'))
+const ReportProblem = lazy(() => import('@/pages/ReportProblem'))
+const ProblemDetail = lazy(() => import('@/pages/ProblemDetail'))
+const Discover = lazy(() => import('@/pages/Discover'))
+const StudentDashboard = lazy(() => import('@/pages/StudentDashboard'))
+const CommunityDashboard = lazy(() => import('@/pages/CommunityDashboard'))
+const ProjectWorkspace = lazy(() => import('@/pages/ProjectWorkspace'))
+const ExpertConsole = lazy(() => import('@/pages/ExpertConsole'))
+const IndustryConsole = lazy(() => import('@/pages/IndustryConsole'))
+const AdminDashboard = lazy(() => import('@/pages/AdminDashboard'))
+const KnowledgeGround = lazy(() => import('@/pages/KnowledgeGround'))
+const Marketplace = lazy(() => import('@/pages/Marketplace'))
+/* Heavy map pages pull Leaflet in their own chunk. */
+const Emergency = lazy(() => import('@/pages/Emergency'))
+const MyProjects = lazy(() => import('@/pages/MyProjects'))
+const Teams = lazy(() => import('@/pages/Teams'))
+const Impact = lazy(() => import('@/pages/Impact'))
+const Notifications = lazy(() => import('@/pages/Notifications'))
+const Profile = lazy(() => import('@/pages/Profile'))
+const Blueprints = lazy(() => import('@/pages/Blueprints'))
+const ChallengeMap = lazy(() => import('@/pages/ChallengeMap'))
+const Matches = lazy(() => import('@/pages/Matches'))
+const Grants = lazy(() => import('@/pages/Grants'))
+const WorkspaceHub = lazy(() => import('@/pages/WorkspaceHub'))
+const ProblemCommunityPage = lazy(() => import('@/pages/ProblemCommunityPage'))
+const VoiceHelpline = lazy(() => import('@/pages/VoiceHelpline'))
+const About = lazy(() => import('@/pages/About'))
+const Contact = lazy(() => import('@/pages/Contact'))
+const Partners = lazy(() => import('@/pages/Partners'))
+const NotFound = lazy(() => import('@/pages/NotFound'))
+const SubmissionSuccess = lazy(() => import('@/pages/SubmissionSuccess'))
+const Referrals = lazy(() => import('@/pages/Referrals'))
+const Privacy = lazy(() => import('@/pages/Privacy'))
+
 
 const NAV = [
   { to: '/', key: 'nav.home', icon: Home },
@@ -92,6 +96,7 @@ function TopNav() {
   const markAllRead = useStore((s) => s.markAllRead)
   const markRead = useStore((s) => s.markRead)
   const logout = useStore((s) => s.logout)
+  const demoLogin = useStore((s) => s.demoLogin)
   const { signOut: authSignOut } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
@@ -118,10 +123,9 @@ function TopNav() {
             </span>
           </span>
         </Link>
-        <button className="hidden items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-pine-800 hover:bg-pine-100/70 md:flex">
-          <MapPin size={12} /> {t('hub')}
-          <ChevronDown size={12} className="opacity-50" />
-        </button>
+        <span className="hidden items-center gap-1 rounded-full bg-pine-900/5 px-2.5 py-1 text-xs font-semibold text-pine-800 md:inline-flex">
+          <MapPin size={12} aria-hidden /> {t('hub')}
+        </span>
         <button
           onClick={() => window.dispatchEvent(new Event('sahayak:command'))}
           className="hidden items-center gap-2 rounded-full border border-pine-900/15 bg-paper px-3 py-1.5 text-xs font-semibold text-pine-900/45 transition hover:border-pine-400 hover:text-pine-800 sm:flex lg:hidden xl:flex"
@@ -162,7 +166,8 @@ function TopNav() {
               {notifOpen && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setNotifOpen(false)} />
-                  <div className="absolute right-0 top-11 z-40 w-80 animate-fade-up overflow-hidden rounded-2xl border border-pine-900/10 bg-paper shadow-pop sm:w-96">                      <div className="flex items-center justify-between border-b border-pine-900/10 px-4 py-3">
+                  <div className="absolute right-0 top-11 z-40 w-80 max-w-[calc(100vw-1.5rem)] animate-fade-up overflow-hidden rounded-2xl border border-pine-900/10 bg-paper shadow-pop sm:w-96">
+                    <div className="flex items-center justify-between border-b border-pine-900/10 px-4 py-3">
                       <span className="text-sm font-bold">{t('notif.title')}</span>
                       <button className="text-xs font-semibold text-pine-700 hover:underline" onClick={markAllRead}>{t('notif.markAll')}</button>
                     </div>
@@ -207,7 +212,7 @@ function TopNav() {
               {roleOpen && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setRoleOpen(false)} />
-                  <div className="absolute right-0 top-11 z-40 w-72 animate-fade-up overflow-hidden rounded-2xl border border-pine-900/10 bg-paper shadow-pop">
+                  <div className="absolute right-0 top-11 z-40 w-72 max-w-[calc(100vw-1.5rem)] animate-fade-up overflow-hidden rounded-2xl border border-pine-900/10 bg-paper shadow-pop">
                     <div className="border-b border-pine-900/10 px-4 py-3.5">
                       <div className="flex items-center gap-3">
                         <Avatar user={currentUser} size={42} />
@@ -241,20 +246,39 @@ function TopNav() {
                         <Award size={15} className="text-pine-700" /> {t('portfolio.entry')}
                       </button>
                     </div>
-                    <div className="p-2">
-                      <button
-                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-bold text-rose-700 hover:bg-rose-50"
-                        onClick={() => { void authSignOut(); logout(); setRoleOpen(false); navigate('/') }}
-                      >
-                        <LogOut size={15} /> {t('auth.signout')}
-                      </button>
-                    </div>
+                    {DEMO_MODE && (
+                      <div className="border-b border-pine-900/10 p-2">
+                        <div className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-wide text-pine-900/45">{t('viewAs')}</div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(['farmer', 'citizen', 'health_worker', 'student', 'faculty', 'industry', 'admin'] as const).map((r) => (
+                            <button
+                              key={r}
+                              onClick={() => { demoLogin(r); setRoleOpen(false); navigate(ROLE_HOME[r]) }}
+                              className={cx('rounded-lg px-2.5 py-1.5 text-left text-[12px] font-semibold transition',
+                                currentUser.role === r ? 'bg-pine-800 text-paper' : 'text-pine-900/75 hover:bg-pine-50')}
+                            >
+                              {ROLE_LABEL[r]}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {!DEMO_MODE && (
+                      <div className="p-2">
+                        <button
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-bold text-rose-700 hover:bg-rose-50"
+                          onClick={() => { void authSignOut(); logout(); setRoleOpen(false); navigate('/') }}
+                        >
+                          <LogOut size={15} /> {t('auth.signout')}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </>
               )}
             </div>
           ) : (
-            <Link to="/login" className="flex items-center gap-1.5 rounded-full bg-pine-800 px-4 py-2 text-[13px] font-bold text-paper shadow-card transition hover:bg-pine-900">
+            <Link to="/login" className="btn-primary min-h-[36px] whitespace-nowrap px-4 text-[13px]">
               <UserRound size={14} /> Login
             </Link>
           )}
@@ -352,7 +376,7 @@ function TopNav() {
   )
 }
 
-function Shell() {
+function Shell({ children }: { children?: ReactElement }) {
   const t = useT()
   const location = useLocation()
   return (
@@ -365,14 +389,16 @@ function Shell() {
           <HomeDockHost>
             {/* Keyed so a crash on one route never sticks after navigating away. */}
             <ErrorBoundary key={location.pathname}>
-              <Outlet />
+              <Suspense fallback={<RouteLoader />}>
+                <div className="animate-fade-in">{children ?? <Outlet />}</div>
+              </Suspense>
             </ErrorBoundary>
           </HomeDockHost>
         </main>
         <footer className="border-t border-pine-900/10 bg-paper py-6">
-          <div className="container-p flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between text-[11px] text-pine-900/45">
+          <div className="container-p flex flex-col gap-4 text-xs text-pine-900/55 sm:flex-row sm:items-center sm:justify-between">
             <span className="flex items-center gap-1.5 font-semibold text-pine-800"><LogoMark size={16} /> SahayaK · {t('hub')}</span>
-            <nav className="flex flex-wrap gap-3 font-semibold">
+            <nav className="flex flex-wrap gap-x-4 gap-y-2 font-semibold">
               <Link to="/about" className="hover:text-pine-800">About</Link>
               <Link to="/discover" className="hover:text-pine-800">Explore Challenges</Link>
               <Link to="/report" className="hover:text-pine-800">Report a Challenge</Link>
@@ -394,10 +420,10 @@ function Shell() {
   )
 }
 
-/* Signed-in users get the in-app home; visitors see the marketing landing. */
+/* Signed-in users get the in-app home inside the app shell; visitors see the marketing landing. */
 function HomeOrLanding() {
   const currentUser = useStore((s) => s.currentUser)
-  return currentUser ? <HomePage /> : <Landing />
+  return currentUser ? <Shell><HomePage /></Shell> : <Landing />
 }
 
 /* Quiet hold while the Supabase session is restored, so guarded routes never flash blank. */
@@ -416,16 +442,42 @@ function RequireAuth({ children }: { children: ReactElement }) {
   const currentUser = useStore((s) => s.currentUser)
   const { loading: authLoading } = useAuth()
   if (authLoading) return <RouteLoader />
-  if (!currentUser) return <Navigate to="/login" replace />
+  if (!currentUser) return <Navigate to={DEMO_MODE ? '/' : '/login'} replace />
   return children
 }
 
+// UI only — RLS is the enforcement layer.
 function RequireRole({ roles, children }: { roles: string[]; children: ReactElement }) {
   const currentUser = useStore((s) => s.currentUser)
   const { loading: authLoading } = useAuth()
   if (authLoading) return <RouteLoader />
-  if (!currentUser) return <Navigate to="/login" replace />
+  if (!currentUser) return <Navigate to={DEMO_MODE ? '/' : '/login'} replace />
   if (!roles.includes(currentUser.role)) return <Navigate to={ROLE_HOME[currentUser.role]} replace />
+  return children
+}
+
+// UI only — RLS is the enforcement layer.
+function RequireVerified({ children }: { children: ReactElement }) {
+  const currentUser = useStore((s) => s.currentUser)
+  const { loading: authLoading } = useAuth()
+  if (authLoading) return <RouteLoader />
+  if (!currentUser) return <Navigate to={DEMO_MODE ? '/' : '/login'} replace />
+  if (!currentUser.verified) {
+    return (
+      <div className="container-p max-w-xl py-16 text-center">
+        <div className="card p-6 sm:p-8">
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-ink">Your expert access is pending verification.</h1>
+          <p className="mt-2 text-sm leading-relaxed text-pine-900/60">
+            An administrator must verify your credentials before this workspace opens. You will get a notification when it is done.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Link to="/" className="btn-primary">Go home</Link>
+            <Link to="/profile" className="btn-secondary">Open profile</Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
   return children
 }
 
@@ -436,9 +488,13 @@ export default function App() {
   const refreshEscalations = useStore((s) => s.refreshEscalations)
 
   useEffect(() => { installGlobalErrorHandlers() }, [])
+  // Demo builds open straight into a seeded account — no login screen.
+  useEffect(() => {
+    if (DEMO_MODE && !currentUser) useStore.getState().demoLogin('admin')
+  }, [currentUser])
   // Admins get overdue challenges escalated as soon as they sign in.
   useEffect(() => {
-    if (currentUser?.role === 'admin') refreshEscalations()
+    if (currentUser?.role === 'admin') void refreshEscalations()
   }, [currentUser?.id, currentUser?.role, refreshEscalations])
   // Screen readers and translation tools need the document language to match.
   useEffect(() => { document.documentElement.lang = lang }, [lang])
@@ -460,20 +516,20 @@ export default function App() {
       <Routes>
         <Route path="/" element={<HomeOrLanding />} />
         <Route path="/landing" element={<Landing />} />
-        <Route path="/auth" element={<Auth />} />
-        <Route path="/login" element={<Login />} />
+        <Route path="/auth" element={<Navigate to={DEMO_MODE ? '/' : '/login'} replace />} />
+        <Route path="/login" element={DEMO_MODE ? <Navigate to="/" replace /> : <Login />} />
         <Route element={<Shell />}>
           <Route path="/onboarding" element={<RequireAuth><Onboarding /></RequireAuth>} />
           <Route path="/report" element={<ReportProblem />} />
           <Route path="/problem/:id" element={<ProblemDetail />} />
-          <Route path="/community/:id" element={<ProblemCommunityPage />} />
+          <Route path="/community/:id" element={<RequireAuth><ProblemCommunityPage /></RequireAuth>} />
           <Route path="/discover" element={<Discover />} />
           <Route path="/marketplace" element={<Marketplace />} />
           <Route path="/emergency" element={<Emergency />} />
           <Route path="/map" element={<ChallengeMap />} />
           <Route path="/matches" element={<RequireAuth><Matches /></RequireAuth>} />
-          <Route path="/project/:id" element={<ProjectWorkspace />} />
-          <Route path="/knowledge" element={<KnowledgeGround />} />
+          <Route path="/project/:id" element={<RequireAuth><ProjectWorkspace /></RequireAuth>} />
+          <Route path="/knowledge" element={<RequireAuth><KnowledgeGround /></RequireAuth>} />
           <Route path="/helpline" element={<VoiceHelpline />} />
           <Route path="/my-projects" element={<RequireAuth><MyProjects /></RequireAuth>} />
           <Route path="/teams" element={<RequireAuth><Teams /></RequireAuth>} />
@@ -492,8 +548,8 @@ export default function App() {
           <Route path="/404" element={<NotFound />} />
           <Route path="/student" element={<RequireRole roles={['student']}><StudentDashboard /></RequireRole>} />
           <Route path="/community" element={<RequireRole roles={['citizen', 'farmer', 'health_worker']}><CommunityDashboard /></RequireRole>} />
-          <Route path="/review" element={<RequireRole roles={['faculty', 'admin']}><ExpertConsole /></RequireRole>} />
-          <Route path="/industry" element={<RequireRole roles={['industry']}><IndustryConsole /></RequireRole>} />
+          <Route path="/review" element={<RequireRole roles={['faculty', 'admin']}><RequireVerified><ExpertConsole /></RequireVerified></RequireRole>} />
+          <Route path="/industry" element={<RequireRole roles={['industry']}><RequireVerified><IndustryConsole /></RequireVerified></RequireRole>} />
           <Route path="/admin" element={<RequireRole roles={['admin']}><AdminDashboard /></RequireRole>} />
           <Route path="*" element={<NotFound />} />
         </Route>
@@ -516,17 +572,19 @@ function ToastHost() {
   }, [toast, tone, setToast])
   if (!toast) return null
   return (
-    <div className="fixed bottom-5 left-1/2 z-[100] w-max max-w-[92vw] -translate-x-1/2 animate-fade-up" role="status" aria-live="polite">
-      <div className="flex items-center gap-3 rounded-full bg-pine-900 px-4 py-3 text-sm font-semibold text-paper shadow-pop">
-        {tone === 'success' && <CheckCircle2 size={16} className="shrink-0 text-pine-200" />}
-        {tone === 'error' && <TriangleAlert size={16} className="shrink-0 text-peach-200" />}
-        <span>{toast}</span>
+    <div className="pointer-events-none fixed inset-x-4 bottom-5 z-[100] flex justify-center" role="status" aria-live="polite">
+      <div className="pointer-events-auto flex max-w-xl animate-fade-up items-start gap-3 rounded-2xl bg-pine-900 px-4 py-3 text-sm font-semibold leading-snug text-paper shadow-pop">
+        {tone === 'success' && <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-pine-200" aria-hidden />}
+        {tone === 'error' && <TriangleAlert size={17} className="mt-0.5 shrink-0 text-peach-200" aria-hidden />}
+        <span className="min-w-0 flex-1 break-words">{toast}</span>
         {recentlyRemoved.length > 0 && tone === 'info' && toast.includes('undo') && (
-          <button onClick={undoRemove} className="flex items-center gap-1 rounded-full bg-paper/15 px-2.5 py-1 text-xs font-bold hover:bg-paper/25">
-            <Undo2 size={12} /> Undo
+          <button onClick={undoRemove} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-paper/15 px-2.5 py-1 text-xs font-bold hover:bg-paper/25">
+            <Undo2 size={12} aria-hidden /> Undo
           </button>
         )}
-        <button onClick={() => setToast(null)} className="text-paper/70 hover:text-paper" aria-label="Dismiss">✕</button>
+        <button onClick={() => setToast(null)} className="shrink-0 rounded-full p-0.5 text-paper/70 hover:bg-paper/10 hover:text-paper" aria-label="Dismiss">
+          <X size={16} />
+        </button>
       </div>
     </div>
   )

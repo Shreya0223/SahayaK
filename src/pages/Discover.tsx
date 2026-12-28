@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Compass, RotateCcw, Search, Users2, X } from 'lucide-react'
+import {
+  Clock, Compass, Handshake, HeartPulse, MapPin, RotateCcw, Search, Star, Users, Users2, Wheat, X,
+} from 'lucide-react'
 import { matchScoreFor, useStore } from '@/data/store'
-import { EmptyState, FieldInfo, MatchRing, Skeleton } from '@/ui/common'
+import { EmptyState, FieldInfo, MatchRing, PageHeader, Skeleton } from '@/ui/common'
 import { PriorityBadge } from '@/ui/PriorityBadge'
 import { useDebouncedValue, usePageLoading, useThrottledCallback } from '@/lib/hooks'
 import type { DomainId, ProblemStatus } from '@/data/types'
@@ -34,27 +36,30 @@ export function ProblemCard({ p, matchPct }: { p: ReturnType<typeof useStore.get
   const linkedProject = projects.find((pr) => pr.problemId === p.id)
   const ringValue = matchPct ?? problemProgress(p, linkedProject?.stageProgress)
   const ringLabel = matchPct !== undefined ? `${ringValue}% match` : linkedProject ? `${p.status} · ${ringValue}% through the pipeline` : `${ringValue}% — pipeline stage: ${p.status}`
+  const DomainIcon = p.domain === 'agri' ? Wheat : HeartPulse
+  const StateIcon = p.projectId ? Handshake : p.status === 'Under Review' ? Clock : Search
+  const stateText = p.projectId ? 'Team working' : p.status === 'Under Review' ? 'Awaiting admin validation' : 'Open for matching'
   return (
-    <div className="card flex flex-col p-5">
+    <article className="card card-hover flex h-full flex-col p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="chip bg-pine-900/5 text-pine-900/70">{p.domain === 'agri' ? '🌾 Agriculture' : '🏥 Healthcare'}</span>
+            <span className="chip bg-pine-900/5 text-pine-900/75"><DomainIcon size={12} aria-hidden /> {p.domain === 'agri' ? 'Agriculture' : 'Healthcare'}</span>
             <span className="chip bg-pine-900 text-white">{p.status}</span>
             <PriorityBadge priority={p.analysis?.priority ?? p.urgency} />
           </div>
-          <h3 className="mt-2 line-clamp-2 text-[15px] font-extrabold leading-snug text-ink">{p.title}</h3>
-          <div className="mt-1 flex items-center gap-3 text-[11px] text-pine-900/55">
-            <span>📍 {p.location}</span>
-            <span>👥 {p.peopleAffected.toLocaleString('en-IN')} affected</span>
+          <h3 className="mt-2 line-clamp-2 text-base font-extrabold leading-snug text-ink">{p.title}</h3>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-pine-900/60">
+            <span className="inline-flex items-center gap-1"><MapPin size={12} aria-hidden /> {p.location}</span>
+            <span className="inline-flex items-center gap-1"><Users size={12} aria-hidden /> {p.peopleAffected.toLocaleString('en-IN')} affected</span>
           </div>
           {community && (
             <Link
               to={`/community/${community.id}`}
-              className="mt-2 flex items-center gap-1.5 rounded-full bg-gradient-to-r from-pine-50 to-royal-50 px-2.5 py-1 text-[11px] font-bold text-pine-800 ring-1 ring-pine-700/15 hover:from-pine-100 hover:to-royal-100"
+              className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full bg-gradient-to-r from-pine-50 to-royal-50 px-2.5 py-1 text-xs font-bold text-pine-800 ring-1 ring-pine-700/15 transition-colors hover:from-pine-100 hover:to-royal-100"
               title={community.name}
             >
-              <Users2 size={11} /> {community.memberIds.length}-member community active
+              <Users2 size={12} className="shrink-0" aria-hidden /> <span className="truncate">{community.memberIds.length}-member community active</span>
             </Link>
           )}
         </div>
@@ -65,20 +70,23 @@ export function ProblemCard({ p, matchPct }: { p: ReturnType<typeof useStore.get
           <FieldInfo items={p.analysis.requiredSkills.slice(0, 4)} tone="sky" />
         </div>
       )}
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-pine-900/5 pt-3">
-        <span className="text-[11px] font-semibold text-pine-900/45">
-          {p.projectId ? '🤝 Team working' : p.status === 'Under Review' ? '⏳ Awaiting admin validation' : '🔍 Open for matching'}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-pine-900/5 pt-3">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-pine-900/55">
+          <StateIcon size={13} className="shrink-0" aria-hidden /> {stateText}
         </span>
         <div className="flex items-center gap-1.5">
           {cu?.role === 'student' && (
-            <button className="btn-ghost px-2 py-1.5 text-xs" aria-pressed={saved}
+            <button className="btn-ghost min-h-[36px] px-2.5" aria-pressed={saved}
               aria-label={saved ? 'Remove from saved' : 'Save problem'}
-              onClick={() => toggleSave(p.id)}>{saved ? '★' : '☆'}</button>
+              title={saved ? 'Remove from saved' : 'Save for later'}
+              onClick={() => toggleSave(p.id)}>
+              <Star size={15} className={saved ? 'fill-peach-400 text-peach-400' : 'text-pine-900/50'} aria-hidden />
+            </button>
           )}
-          <Link to={`/problem/${p.id}`} className="btn-secondary px-3 py-1.5 text-xs">View Problem</Link>
+          <Link to={`/problem/${p.id}`} className="btn-secondary px-3.5 text-xs">View problem</Link>
         </div>
       </div>
-    </div>
+    </article>
   )
 }
 
@@ -113,37 +121,36 @@ export default function Discover() {
 
   return (
     <div className="container-p max-w-7xl py-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-pine-700"><Compass size={13} /> Discover</div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Problems waiting for solvers</h1>
-          <p className="mt-1 text-sm text-pine-900/55">Every problem here was reported by a real community and validated by admins/experts before work begins.</p>
-        </div>
-      </div>
+      <PageHeader
+        icon={Compass}
+        eyebrow="Discover"
+        title="Problems waiting for solvers"
+        subtitle="Every problem here was reported by a real community and validated by admins and experts before work begins."
+      />
 
       {/* filters */}
-      <div className="card mt-6 space-y-3 p-4">
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <div className="relative flex-1">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-pine-900/45" />
+      <div className="card mt-6 p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_11rem_11rem_10rem]">
+          <div className="relative min-w-0 sm:col-span-2 lg:col-span-1">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-pine-900/45" aria-hidden />
             <input className="input pl-9 pr-9" placeholder="Search problems, crops, equipment, locations…" value={q}
               onChange={(e) => setQ(e.target.value)} aria-label="Search problems" type="search" />
-            {q !== debouncedQ && <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-pine-900/35">…</span>}
+            {q !== debouncedQ && <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-pine-900/40" aria-hidden>…</span>}
             {q && q === debouncedQ && (
-              <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-pine-900/40 hover:bg-pine-900/5"
-                onClick={() => setQ('')} aria-label="Clear search"><X size={13} /></button>
+              <button className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-pine-900/50 hover:bg-pine-900/5"
+                onClick={() => setQ('')} aria-label="Clear search"><X size={14} /></button>
             )}
           </div>
-          <select className="input sm:w-44" value={domain} onChange={(e) => setDomain(e.target.value as DomainId | 'all')}>
+          <select className="input" value={domain} onChange={(e) => setDomain(e.target.value as DomainId | 'all')} aria-label="Filter by domain">
             <option value="all">All domains</option>
-            <option value="agri">🌾 Agriculture</option>
-            <option value="health">🏥 Healthcare</option>
+            <option value="agri">Agriculture</option>
+            <option value="health">Healthcare</option>
           </select>
-          <select className="input sm:w-44" value={status} onChange={(e) => setStatus(e.target.value as ProblemStatus | 'all')}>
+          <select className="input" value={status} onChange={(e) => setStatus(e.target.value as ProblemStatus | 'all')} aria-label="Filter by status">
             <option value="all">All statuses</option>
             {STATUSES.slice(1).map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
-          <select className="input sm:w-40" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+          <select className="input" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort problems">
             <option value="match">Best match</option>
             <option value="priority">Highest priority</option>
             <option value="recent">Most recent</option>
@@ -166,13 +173,15 @@ export default function Discover() {
         </div>
       ) : filtered.length === 0 ? (
         <div className="mt-6">
-          <EmptyState icon="🔍" title="No problems match your filters"
+          <EmptyState icon={<Search size={24} />} title="No problems match your filters"
             sub={hasFilters ? 'Try a broader search or clear the filters.' : 'No problems are open for matching right now — check back soon.'}
-            action={hasFilters ? <button className="btn-secondary" onClick={resetFilters}><RotateCcw size={14} /> Clear filters</button> : undefined} />
+            action={hasFilters ? <button className="btn-secondary" onClick={resetFilters}><RotateCcw size={14} aria-hidden /> Clear filters</button> : undefined} />
         </div>
       ) : (
         <>
-          <p className="mt-4 text-xs font-semibold text-pine-900/45">{filtered.length} problem{filtered.length === 1 ? '' : 's'} · search updates as you type</p>
+          <p className="mt-5 text-xs font-semibold text-pine-900/55">
+            {filtered.length} problem{filtered.length === 1 ? '' : 's'} · search updates as you type
+          </p>
           <div className="mt-2 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {filtered.map((p) => (
               <ProblemCard key={p.id} p={p} matchPct={currentUser?.role === 'student'

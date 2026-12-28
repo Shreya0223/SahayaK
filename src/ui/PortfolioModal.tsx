@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { BadgeCheck, Download, GraduationCap, Share2, X } from 'lucide-react'
 import { useStore, ROLE_LABEL } from '@/data/store'
 import { deriveCredentials } from '@/data/credentials'
-import { Avatar, cx } from '@/ui/common'
+import { Avatar, cx, Quote } from '@/ui/common'
 
 export default function PortfolioModal({ userId, onClose }: { userId: string; onClose: () => void }) {
   const me = useStore((s) => s.users.find((u) => u.id === userId))
@@ -46,7 +46,7 @@ export default function PortfolioModal({ userId, onClose }: { userId: string; on
             <Avatar user={me} size={72} />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-xl font-black tracking-tight text-ink">{me.name}</h3>
+                <h3 className="text-xl font-extrabold tracking-tight text-ink">{me.name}</h3>
                 {me.verified && (
                   <span className="chip bg-pine-100 text-pine-800">
                     <BadgeCheck size={12} className="inline" /> Verified {ROLE_LABEL[me.role]}
@@ -73,9 +73,9 @@ export default function PortfolioModal({ userId, onClose }: { userId: string; on
 
           {/* bio quote */}
           {(me.bio || me.projects?.length) && (
-            <p className="mt-5 border-l-2 border-pine-200 pl-4 text-[15px] italic leading-relaxed text-pine-900/70">
-              “{me.bio ?? `Active SahayaK contributor — ${myProjects.length} project(s) from reported field problems.`}”
-            </p>
+            <Quote className="mt-5">
+              {me.bio ?? `Active SahayaK contributor — ${myProjects.length} project(s) from reported field problems.`}
+            </Quote>
           )}
 
           {/* achievement chips */}

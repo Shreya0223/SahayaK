@@ -121,8 +121,8 @@ export default function AdminDashboard() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-ink"><ShieldCheck size={13} /> Admin · Institution · Government</div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Platform oversight</h1>
-          <p className="mt-1 text-sm text-pine-900/55">Monitor problems, validate routing, moderate content and measure real impact.</p>
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Platform oversight</h1>
+          <p className="mt-2 text-sm leading-relaxed text-pine-900/55">Monitor problems, validate routing, moderate content and measure real impact.</p>
         </div>
         <div className="chip bg-pine-900/5 px-3 py-1.5 text-pine-900/70">RBAC enforced · audit trail active</div>
       </div>
@@ -271,7 +271,7 @@ export default function AdminDashboard() {
             <div className="mt-3 flex h-40 items-end gap-6 px-4">
               {['Critical Priority', 'High Priority', 'Medium Priority'].map((pr, i) => (
                 <div key={pr} className="flex flex-1 flex-col items-center gap-1.5">
-                  <span className="text-xs font-black text-ink">{priorityCounts[i]}</span>
+                  <span className="text-xs font-extrabold text-ink">{priorityCounts[i]}</span>
                   <div className={cx('w-full rounded-t-lg', ['bg-rose-500', 'bg-peach-300', 'bg-peach-200'][i])}
                     style={{ height: `${Math.max(6, (priorityCounts[i] / Math.max(...priorityCounts, 1)) * 100)}%` }} />
                   <span className="text-center text-[9px] font-bold leading-tight text-pine-900/55">{pr.replace(' Priority', '')}</span>
@@ -289,7 +289,7 @@ export default function AdminDashboard() {
                   <div key={loc} className="flex items-center gap-3">
                     <span className="w-24 truncate text-xs font-bold text-pine-900/70">📍 {loc}</span>
                     <div className="flex-1"><Bar value={(n / Math.max(1, problems.length)) * 100} height="h-1.5" color="bg-peach-300" /></div>
-                    <span className="text-xs font-black text-ink">{n}</span>
+                    <span className="text-xs font-extrabold text-ink">{n}</span>
                   </div>
                 )
               })}
@@ -366,7 +366,7 @@ export default function AdminDashboard() {
 
             <div className="mt-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-black uppercase tracking-wide text-pine-900/50">Open grievances</h3>
+                <h3 className="text-[11px] font-extrabold uppercase tracking-wide text-pine-900/50">Open grievances</h3>
                 <span className="chip bg-pine-900/5 text-pine-900/60">{grievances.filter((g) => g.status === 'open').length}</span>
               </div>
               <div className="mt-2 space-y-2">
@@ -390,7 +390,7 @@ export default function AdminDashboard() {
             </div>
 
             <div className="mt-4 border-t border-pine-900/10 pt-3">
-              <h3 className="text-[11px] font-black uppercase tracking-wide text-pine-900/50">Data deletion requests</h3>
+              <h3 className="text-[11px] font-extrabold uppercase tracking-wide text-pine-900/50">Data deletion requests</h3>
               {deletionRequests.length === 0 ? (
                 <p className="mt-1 text-xs text-pine-900/45">None pending.</p>
               ) : deletionRequests.slice(0, 3).map((d) => (
@@ -406,7 +406,7 @@ export default function AdminDashboard() {
 
             <div className="mt-4 border-t border-pine-900/10 pt-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-black uppercase tracking-wide text-pine-900/50">Client error journal</h3>
+                <h3 className="text-[11px] font-extrabold uppercase tracking-wide text-pine-900/50">Client error journal</h3>
                 <div className="flex gap-1">
                   <button className="btn-ghost px-2 py-0.5 text-[10px]" onClick={() => setErrors(getErrorLog())}>Refresh</button>
                   <button className="btn-ghost px-2 py-0.5 text-[10px]" onClick={() => { clearErrorLog(); setErrors([]) }}>Clear</button>

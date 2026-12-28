@@ -17,8 +17,8 @@ export default function IndustryConsole() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-pine-900"><Building2 size={13} /> Industry / Startup / MSME</div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">{me?.institution}</h1>
-          <p className="mt-1 text-sm text-pine-900/55">Optional, need-based participation — SahayaK never makes industry a dependency.</p>
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">{me?.institution}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-pine-900/55">Optional, need-based participation — SahayaK never makes industry a dependency.</p>
         </div>
       </div>
 

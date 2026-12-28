@@ -9,6 +9,9 @@ import { useStore } from '@/data/store'
 import { DISTRICTS, coarsePoint, districtName } from '@/lib/geo'
 import { SectionHeading, Skeleton, Stat, cx } from '@/ui/common'
 import { usePageLoading } from '@/lib/hooks'
+import {
+  containsPersonalData, escapeHtml, sanitizeMultiline, sanitizeText, stripPreciseLocation,
+} from '@/lib/security'
 import type { DomainId, EmergencyStatus, Hazard, Problem } from '@/data/types'
 
 const HAZARDS: { value: Hazard; label: string; icon: string; color: string }[] = [
@@ -112,7 +115,7 @@ export default function Emergency() {
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 15_000)
     const onStorage = (e: StorageEvent) => {
-      if (e.key === 'sahayak-v1') void useStore.persist.rehydrate()
+      if (e.key === 'sahayak-ui-v1') void useStore.persist.rehydrate()
     }
     window.addEventListener('storage', onStorage)
     return () => { clearInterval(t); window.removeEventListener('storage', onStorage) }
@@ -129,10 +132,10 @@ export default function Emergency() {
     mapRef.current = map
     layerRef.current = group
     setMapReady(true)
-    const resize = () => map.invalidateSize()
+    const resize = () => { if (mapRef.current === map && map.getContainer().isConnected) map.invalidateSize() }
     window.addEventListener('resize', resize)
-    setTimeout(resize, 120)
-    return () => { window.removeEventListener('resize', resize); map.remove(); mapRef.current = null; layerRef.current = null; setMapReady(false) }
+    const timer = setTimeout(resize, 120)
+    return () => { clearTimeout(timer); window.removeEventListener('resize', resize); map.remove(); mapRef.current = null; layerRef.current = null; setMapReady(false) }
   }, [loading])
 
   useEffect(() => {
@@ -152,7 +155,7 @@ export default function Emergency() {
         weight: p.emergency.severity === 'critical' ? 3 : 2,
       })
       marker.bindTooltip(
-        `<strong>${hz.icon} ${p.title.slice(0, 78).replace(/[<>&]/g, '')}</strong><br/>${hz.label} · ${p.emergency.severity} · ${point.district}`,
+        `<strong>${escapeHtml(hz.icon)} ${escapeHtml(p.title.slice(0, 78))}</strong><br/>${escapeHtml(hz.label)} · ${escapeHtml(p.emergency.severity)} · ${escapeHtml(point.district)}`,
         { direction: 'top' },
       )
       marker.on('click', () => setSelectedId(p.id))
@@ -168,18 +171,32 @@ export default function Emergency() {
     if (description.trim().length < 40) { useStore.getState().setToast('Describe the situation and what is needed (40+ characters)', 'error'); return }
     if (!location.trim()) { useStore.getState().setToast('Add the village / district', 'error'); return }
     if (!contact.trim()) { useStore.getState().setToast('Add a contact for responders', 'error'); return }
+    const findings = containsPersonalData(`${title} ${description} ${safePoint}`)
+    if (findings.length > 0) {
+      useStore.getState().setToast(`Remove personal data before submitting: ${findings.join(', ')}.`, 'error')
+      return
+    }
+    const cleanTitle = sanitizeText(title, 140)
+    const cleanDescription = sanitizeMultiline(description, 2000)
+    const cleanLocation = stripPreciseLocation(location).text
+    const cleanContact = sanitizeText(contact, 160)
+    const cleanSafePoint = safePoint ? sanitizeText(safePoint, 120) : undefined
+    if (!cleanLocation) {
+      useStore.getState().setToast('Add a village or district — PIN codes and coordinates are removed.', 'error')
+      return
+    }
     setBusy(true)
     try {
       const created = addProblem({
-        title, description, domain, category: 'Disaster response', location,
+        title: cleanTitle, description: cleanDescription, domain, category: 'Disaster response', location: cleanLocation,
         urgency: formSeverity === 'critical' ? 'critical' : formSeverity === 'high' ? 'high' : 'medium',
         peopleAffected: Math.max(1, parseInt(peopleAtRisk) || 1),
         existingAttempts: 'Reported through disaster response mode.',
-        contact,
+        contact: cleanContact,
         emergency: {
           hazard: formHazard, severity: formSeverity,
           peopleAtRisk: Math.max(1, parseInt(peopleAtRisk) || 1),
-          needs, status: 'reported', safePoint: safePoint || undefined, updatedAt: new Date().toISOString(),
+          needs, status: 'reported', safePoint: cleanSafePoint, updatedAt: new Date().toISOString(),
         },
       })
       setSelectedId(created.id)
@@ -215,7 +232,7 @@ export default function Emergency() {
         <div className="flex flex-wrap items-start gap-3">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-rose-600 text-white"><Siren size={20} /></span>
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-black text-rose-900">Disaster response mode</div>
+            <div className="text-sm font-extrabold text-rose-900">Disaster response mode</div>
             <p className="mt-1 text-[12px] leading-relaxed text-rose-900/75">
               SahayaK <b>supports — and does not replace — official emergency services</b>. If life is in immediate danger,
               call the national emergency number first. This page coordinates community reports and verified partners only.
@@ -234,8 +251,8 @@ export default function Emergency() {
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-rose-700">
             <Radio size={13} /> Live coordination
           </div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Emergency response dashboard</h1>
-          <p className="mt-1 max-w-2xl text-sm text-pine-900/55">
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Emergency response dashboard</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-pine-900/55">
             Floods, storms and other emergencies reported by communities — with needs, response status, volunteers and
             assigned partner organisations.
           </p>
@@ -274,7 +291,7 @@ export default function Emergency() {
           </p>
           {!currentUser && (
             <p className="mt-2 rounded-xl bg-peach-50 p-2 text-xs text-pine-900">
-              <Link to="/auth" className="font-bold underline">Sign in</Link> to report so responders can verify and contact you.
+              <Link to="/login" className="font-bold underline">Sign in</Link> to report so responders can verify and contact you.
             </p>
           )}
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -419,6 +436,9 @@ export default function Emergency() {
               <div className="flex flex-wrap items-center gap-2">
                 <b className="text-ink">{selected.title}</b>
                 <span className="chip bg-paper text-pine-900/70">{STATUS_LABEL[selected.emergency.status]}</span>
+                {!selected.emergency.verified && (
+                  <span className="chip bg-rose-100 text-pine-900/80">Unverified report</span>
+                )}
                 <Link to={`/problem/${selected.id}`} className="ml-auto text-[11px] font-bold text-pine-700 hover:underline">Open full report</Link>
               </div>
               <div className="mt-1 text-[11px] text-pine-900/60">📍 {selected.location} · {selected.emergency.peopleAtRisk} people at risk</div>
@@ -446,6 +466,7 @@ export default function Emergency() {
                     {hz.icon} {e.severity}
                   </span>
                   <span className={cx('chip text-[10px]', STATUS_TONE[e.status])}>{STATUS_LABEL[e.status]}</span>
+                  {!e.verified && <span className="chip bg-rose-100 text-[10px] text-rose-800">Unverified report</span>}
                   <span className="ml-auto text-[9px] text-pine-900/40">{p.createdAt}</span>
                 </div>
                 <div className="mt-1.5 text-[12px] font-extrabold leading-snug text-ink">{p.title}</div>
@@ -462,12 +483,12 @@ export default function Emergency() {
                   <span
                     role="button" tabIndex={0}
                     className="mt-2 inline-flex items-center gap-1 rounded-full bg-pine-800 px-2.5 py-1 text-[10px] font-bold text-paper"
-                    onClick={(ev) => {
+                    onClick={async (ev) => {
                       ev.stopPropagation()
-                      const res = updateEmergencyStatus(p.id, next)
+                      const res = await updateEmergencyStatus(p.id, next)
                       useStore.getState().setToast(res.message, res.ok ? 'success' : 'error')
                     }}
-                    onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); updateEmergencyStatus(p.id, next) } }}
+                    onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); void updateEmergencyStatus(p.id, next) } }}
                   >
                     <RefreshCw size={10} /> Mark {STATUS_LABEL[next].toLowerCase()}
                   </span>
@@ -497,8 +518,8 @@ export default function Emergency() {
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {incidents.filter((p) => p.emergency?.status !== 'closed' && !assignments.some((a) => a.problemId === p.id && a.userId === u.id)).slice(0, 3).map((p) => (
                         <button key={p.id} className="rounded-full bg-pine-800 px-2 py-0.5 text-[9px] font-bold text-paper"
-                          onClick={() => {
-                            const res = assignResponder(p.id, u.id, org)
+                          onClick={async () => {
+                            const res = await assignResponder(p.id, u.id, org)
                             useStore.getState().setToast(res.message, res.ok ? 'success' : 'error')
                           }}>
                           Assign · {p.title.slice(0, 26)}…

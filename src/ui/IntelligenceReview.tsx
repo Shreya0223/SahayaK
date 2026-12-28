@@ -87,7 +87,7 @@ export default function IntelligenceReview() {
       tone: 'danger',
     })
     if (!ok) return
-    const result = mergeProblems(primary.id, duplicate.id)
+    const result = await mergeProblems(primary.id, duplicate.id)
     useStore.getState().setToast(result.message, result.ok ? 'success' : 'error')
   }
 
@@ -232,7 +232,7 @@ export default function IntelligenceReview() {
                       </Link>
                     </div>
                     <div className="text-right">
-                      <div className="text-lg font-black tabular-nums text-pine-800">{m.score}%</div>
+                      <div className="text-lg font-extrabold tabular-nums text-pine-800">{m.score}%</div>
                       <div className="text-[9px] font-bold uppercase tracking-wide text-pine-900/40">match</div>
                     </div>
                   </div>
@@ -247,10 +247,10 @@ export default function IntelligenceReview() {
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     {m.status === 'suggested' && (
                       <>
-                        <button className="btn-primary text-xs" onClick={() => approveMatch(m.id)}>
+                        <button className="btn-primary text-xs" onClick={() => void approveMatch(m.id)}>
                           <ShieldCheck size={13} /> Approve & notify
                         </button>
-                        <button className="btn-ghost text-xs" onClick={() => rejectMatch(m.id)}>Dismiss</button>
+                        <button className="btn-ghost text-xs" onClick={() => void rejectMatch(m.id)}>Dismiss</button>
                       </>
                     )}
                     {(m.status === 'approved' || m.status === 'interested') && (

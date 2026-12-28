@@ -3,6 +3,22 @@ import type { Role } from '@/data/types'
 /** Bump whenever the privacy notice or consent wording changes. */
 export const POLICY_VERSION = '2026-11-26'
 
+const ALL_ROLES: Role[] = ['citizen', 'farmer', 'health_worker', 'student', 'faculty', 'industry', 'admin']
+
+/** Roles a new account may choose for itself. Everything else is granted by an administrator. */
+export const SELF_SIGNUP_ROLES: Role[] = ['citizen', 'farmer', 'health_worker', 'student']
+
+/** Roles that need a trusted administrator or invitation before assignment. */
+export const PRIVILEGED_ROLES: Role[] = ['faculty', 'industry', 'admin']
+
+export function isRole(value: unknown): value is Role {
+  return typeof value === 'string' && ALL_ROLES.includes(value as Role)
+}
+
+export function isSelfSignupRole(value: unknown): value is Role {
+  return isRole(value) && SELF_SIGNUP_ROLES.includes(value)
+}
+
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g
 const HTML_TAG = /<\/?[a-z][^>]*>/gi
 
@@ -66,6 +82,16 @@ export function containsPersonalData(text: string): string[] {
   return findings
 }
 
+/**
+ * Only same-origin, path-only redirects are accepted. Blocks `//evil.example`,
+ * `https://evil.example` and `javascript:` style open redirects.
+ */
+export function safeRedirectPath(raw: string | null | undefined, fallback = '/'): string {
+  if (!raw) return fallback
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return fallback
+  return raw
+}
+
 /** CSRF-ish protection: only accept same-origin navigations for mutations. */
 export function isSameOrigin(url: string): boolean {
   try {
@@ -97,8 +123,14 @@ const CAPS: Record<Capability, Role[]> = {
   complete_deletion: ['admin'],
 }
 
+// UI only — the database RLS policies are the enforcement layer.
 export function can(role: Role | undefined | null, capability: Capability): boolean {
   return !!role && CAPS[capability].includes(role)
+}
+
+/** Escapes text before it is placed into HTML strings (for example Leaflet tooltips). */
+export function escapeHtml(s: string): string {
+  return String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string))
 }
 
 /** Human-readable tracking id: SK-26-7F3A9C. */
@@ -121,6 +153,10 @@ export const RATE_LIMITS: Record<string, RateLimitRule> = {
   grievance: { limit: 3, windowMs: 60 * 60 * 1000 },
   deletion_request: { limit: 2, windowMs: 24 * 60 * 60 * 1000 },
   media_upload: { limit: 20, windowMs: 60 * 60 * 1000 },
+  comment: { limit: 20, windowMs: 60 * 60 * 1000 },
+  auth_otp: { limit: 5, windowMs: 15 * 60 * 1000 },
+  auth_register: { limit: 5, windowMs: 60 * 60 * 1000 },
+  password_reset: { limit: 3, windowMs: 60 * 60 * 1000 },
 }
 
 const RL_KEY = 'sahayak:rl'

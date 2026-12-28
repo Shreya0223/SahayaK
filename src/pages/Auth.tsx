@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, Lock, MailCheck, ShieldCheck } from 'lucide-react'
 import { useStore, ROLE_LABEL, ROLE_HOME } from '@/data/store'
 import { supabase, emailRedirectTo } from '@/lib/supabase'
+import { useAuth } from '@/lib/auth'
+import { DEMO_MODE } from '@/lib/flags'
+import { clientRateLimit, formatWait } from '@/lib/security'
 import { errorMessage, withRetry } from '@/lib/net'
 import { reportError } from '@/lib/monitoring'
 import { cx } from '@/ui/common'
@@ -18,7 +21,7 @@ type VerifyStep =
 type VerifySender = 'login' | 'register'
 
 /* Seeded demo accounts have no real inbox — they keep the on-screen demo-inbox
- * code. Every other address gets a REAL 6-digit code emailed via Supabase Auth. */
+ * code. This list is consulted only when DEMO_MODE is on. */
 const SUPABASE_DEMO_EMAILS = new Set([
   'ramesh@example.in',
   'kavita@example.gov.in',
@@ -46,7 +49,9 @@ const DEMO_ACCOUNTS: { role: Role; label: string; icon: string; email: string }[
   { role: 'admin', label: 'Admin / Govt', icon: '🏛️', email: 'admin@sahayak.org' },
 ]
 
-const ROLES_FOR_REGISTER: Role[] = ['citizen', 'farmer', 'health_worker', 'student', 'faculty', 'industry']
+/* Self-registration may only create low-privilege accounts. Faculty, industry and
+ * admin are granted by an administrator after a role request. */
+const ROLES_FOR_REGISTER: Role[] = ['citizen', 'farmer', 'health_worker', 'student']
 
 /* Google accounts the mock OAuth picker offers (all seeded demo users). */
 const GOOGLE_ACCOUNTS = [
@@ -58,6 +63,11 @@ const GOOGLE_ACCOUNTS = [
 ]
 
 export default function Auth() {
+  if (!DEMO_MODE) return <Navigate to="/login" replace />
+  return <AuthDemo />
+}
+
+function AuthDemo() {
   const [mode, setMode] = useState<Mode>('login')
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
@@ -76,6 +86,7 @@ export default function Auth() {
   const [linkNotice, setLinkNotice] = useState('')
   const login = useStore((s) => s.login)
   const register = useStore((s) => s.register)
+  const { signInWithGoogle } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -118,7 +129,13 @@ export default function Auth() {
     if (!em || !em.includes('@')) { setCodeError('Enter a valid email to verify.'); return }
     setCodeError('')
     setCodeInput('')
-    if (SUPABASE_DEMO_EMAILS.has(em)) {
+    /* Client feedback only; the real limit is server-side (consume_rate_limit). */
+    const rl = clientRateLimit(via === 'register' ? 'auth_register' : 'auth_otp')
+    if (!rl.allowed) {
+      setCodeError(`Too many attempts. Try again in ${formatWait(rl.retryAfterMs)}.`)
+      return
+    }
+    if (DEMO_MODE && SUPABASE_DEMO_EMAILS.has(em)) {
       setVerify({ kind: 'awaiting', email: em, name: name.trim(), role, code: makeCode(em), expiresAt: Date.now() + CODE_TTL_MS, via, real: false })
       return
     }
@@ -160,7 +177,7 @@ export default function Auth() {
       } finally {
         setChecking(false)
       }
-    } else if (submitted !== verify.code) {
+    } else if (!DEMO_MODE || submitted !== verify.code) {
       setCodeError('Incorrect code. Check the 6 digits and try again.')
       return
     }
@@ -197,7 +214,7 @@ export default function Auth() {
         setSending(false)
       }
     }
-    setVerify({ ...verify, code: verify.real ? '' : makeCode(verify.email), expiresAt: Date.now() + CODE_TTL_MS })
+    setVerify({ ...verify, code: verify.real || !DEMO_MODE ? '' : makeCode(verify.email), expiresAt: Date.now() + CODE_TTL_MS })
   }
 
   const go = () => {
@@ -208,11 +225,20 @@ export default function Auth() {
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault()
-    const u = useStore.getState().users.find((x) => x.email?.toLowerCase() === email.trim().toLowerCase())
-    if (!u) { setCodeError('No account found for this email. Try a demo account below.'); return }
+    if (!email.trim().includes('@')) { setCodeError('Enter a valid email address.'); return }
+    if (DEMO_MODE) {
+      const u = useStore.getState().users.find((x) => x.email?.toLowerCase() === email.trim().toLowerCase())
+      if (!u) { setCodeError('No account found for this email. Try a demo account below.'); return }
+    }
     startVerification('login')
   }
   const handleDemo = (r: Role) => {
+    /* Demo accounts are a development aid and must never open a session in a
+       production build. */
+    if (!DEMO_MODE) {
+      setCodeError('Demo accounts are disabled. Sign in with your real email or Google account.')
+      return
+    }
     /* If arriving via "view as X", only that role's account unlocks the session. */
     if (lockedRole && r !== lockedRole) return
     /* Demo accounts verify too — one extra click, code shown in the demo inbox. */
@@ -225,8 +251,9 @@ export default function Auth() {
     startVerification('register')
   }
 
-  /* ── Mock Google OAuth: pick an account → session created as Google-verified. ── */
+  /* ── Mock Google OAuth (demo builds only): pick a seeded account. ── */
   const handleGooglePick = (acc: (typeof GOOGLE_ACCOUNTS)[number]) => {
+    if (!DEMO_MODE) return
     const u = login(acc.email, acc.name)
     if (u) {
       useStore.setState((s) => ({
@@ -236,6 +263,48 @@ export default function Auth() {
       setGooglePicker({ open: false })
       go()
     }
+  }
+
+  /* Production Google sign-in goes through Supabase OAuth, never the mock picker. */
+  const startSupabaseGoogle = async () => {
+    setCodeError('')
+    setSending(true)
+    try {
+      await signInWithGoogle()
+    } catch (error) {
+      reportError(error, 'auth.google')
+      setCodeError(errorMessage(error, 'Google sign-in failed. Please try again.'))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  /* Real reset email in production; the demo build only shows the notice. */
+  const sendReset = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!email.trim().includes('@')) { setCodeError('Enter a valid email address.'); return }
+    setCodeError('')
+    const rl = clientRateLimit('password_reset')
+    if (!rl.allowed) {
+      setCodeError(`Too many reset requests. Try again in ${formatWait(rl.retryAfterMs)}.`)
+      return
+    }
+    if (!DEMO_MODE) {
+      setSending(true)
+      try {
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+          redirectTo: emailRedirectTo(),
+        })
+        if (error) throw error
+      } catch (error) {
+        reportError(error, 'auth.reset-password')
+        setCodeError(`Could not send the reset link: ${errorMessage(error)}`)
+        return
+      } finally {
+        setSending(false)
+      }
+    }
+    setSent(true)
   }
 
   return (
@@ -251,7 +320,7 @@ export default function Auth() {
           <span className="text-lg font-extrabold tracking-tight">SahayaK</span>
         </Link>
         <div className="relative max-w-md">
-          <h1 className="text-3xl font-black leading-snug tracking-tight">
+          <h1 className="text-3xl font-extrabold leading-snug tracking-tight">
             A real problem. The right knowledge. The right people. A validated solution.
           </h1>
           <div className="mt-8 space-y-3.5 text-sm text-pine-100/90">
@@ -340,8 +409,9 @@ export default function Auth() {
           {/* Google sign-in */}
           {mode !== 'forgot' && (
             <button
-              onClick={() => setGooglePicker({ open: true })}
-              className="mt-6 flex w-full items-center justify-center gap-3 rounded-xl border border-pine-900/15 bg-paper px-4 py-3 text-sm font-bold text-ink shadow-sm transition hover:bg-pine-50"
+              onClick={() => { if (DEMO_MODE) setGooglePicker({ open: true }); else void startSupabaseGoogle() }}
+              disabled={sending}
+              className="mt-6 flex w-full items-center justify-center gap-3 rounded-xl border border-pine-900/15 bg-paper px-4 py-3 text-sm font-bold text-ink shadow-sm transition hover:bg-pine-50 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden>
                 <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
@@ -353,8 +423,8 @@ export default function Auth() {
             </button>
           )}
 
-          {/* mock Google account picker */}
-          {googlePicker.open && (
+          {/* mock Google account picker (demo builds only) */}
+          {DEMO_MODE && googlePicker.open && (
             <div className="fixed inset-0 z-[90] grid place-items-center bg-pine-900/45 p-4 backdrop-blur-sm" onClick={() => setGooglePicker({ open: false })}>
               <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
                 <div className="text-center">
@@ -418,7 +488,7 @@ export default function Auth() {
                 <div>
                   <label className="label" htmlFor="pw">Password</label>
                   <div className="relative">
-                    <input id="pw" className="input pr-10" type={showPw ? 'text' : 'password'} placeholder="••••••••" defaultValue="demo-access" />
+                    <input id="pw" className="input pr-10" type={showPw ? 'text' : 'password'} placeholder="Password (optional with email code)" autoComplete="current-password" />
                     <button type="button" onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 -translate-y-1/2 grid h-8 w-8 place-items-center rounded-lg text-pine-900/50 hover:text-ink" aria-label={showPw ? 'Hide password' : 'Show password'}>
                       {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
@@ -475,10 +545,10 @@ export default function Auth() {
               <p className="mt-1 text-sm text-pine-900/55">Enter your email and we'll send a reset link.</p>
               {sent ? (
                 <div className="card mt-6 p-5 text-sm text-pine-900/70">
-                  📬 If an account exists for <b>{email || 'your email'}</b>, a reset link is on its way. (Demo — no email is actually sent.)
+                  📬 If an account exists for <b>{email || 'your email'}</b>, a reset link is on its way.{DEMO_MODE ? ' (Demo — no email is actually sent.)' : ' Check your inbox.'}
                 </div>
               ) : (
-                <form className="mt-6 space-y-4" onSubmit={(e) => { e.preventDefault(); setSent(true) }}>
+                <form className="mt-6 space-y-4" onSubmit={sendReset}>
                   <div>
                     <label className="label" htmlFor="femail">Email</label>
                     <input id="femail" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.in" />
@@ -495,7 +565,8 @@ export default function Auth() {
           </>
           )}
 
-          {/* demo accounts */}
+          {/* demo accounts — demo builds only; never a production auth path */}
+          {DEMO_MODE && (
           <div className="mt-8 rounded-2xl border border-dashed border-pine-700/40 bg-pine-50/60 p-4">
             <div className="text-xs font-bold uppercase tracking-wide text-pine-800">Demo — one-click sign in</div>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -514,6 +585,7 @@ export default function Auth() {
               admins monitor. No real credentials or personal data are used.
             </p>
           </div>
+          )}
         </div>
       </div>
     </div>

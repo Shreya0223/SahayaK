@@ -34,8 +34,8 @@ export default function StudentDashboard() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="text-xs font-bold uppercase tracking-widest text-pine-700">Student dashboard</div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Hi {me?.name.split(' ')[0]} 👋</h1>
-          <p className="mt-1 text-sm text-pine-900/55">
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Hi {me?.name.split(' ')[0]}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-pine-900/55">
             {me?.branch} · {me?.institution} · Available {me?.availability}
           </p>
         </div>

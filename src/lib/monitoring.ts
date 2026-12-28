@@ -6,7 +6,6 @@ export interface ErrorEntry {
   message: string
   context?: string
   route?: string
-  role?: string
   stack?: string
 }
 
@@ -43,12 +42,6 @@ export function reportError(error: unknown, context?: string): ErrorEntry {
     message: scrub(errorMessage(error)),
     context,
     route: typeof window !== 'undefined' ? window.location.pathname : undefined,
-    role: (() => {
-      try {
-        const raw = JSON.parse(localStorage.getItem('sahayak-v1') ?? '{}') as { state?: { currentUser?: { role?: string } } }
-        return raw.state?.currentUser?.role
-      } catch { return undefined }
-    })(),
     stack: error instanceof Error && error.stack ? scrub(error.stack).slice(0, 800) : undefined,
   }
   write([entry, ...read()])

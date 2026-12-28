@@ -90,8 +90,8 @@ export default function CommunityVerification({ project }: { project: Project })
     }
   }
 
-  const review = (id: string, decision: 'approved' | 'rejected') => {
-    const res = reviewVerification(id, decision, notes[id])
+  const review = async (id: string, decision: 'approved' | 'rejected') => {
+    const res = await reviewVerification(id, decision, notes[id])
     useStore.getState().setToast(res.message, res.ok ? 'success' : 'error')
     if (res.ok) setNotes((n) => ({ ...n, [id]: '' }))
   }
@@ -130,7 +130,7 @@ export default function CommunityVerification({ project }: { project: Project })
 
       {/* history */}
       <div className="mt-4">
-        <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/40">Transparent verification history</div>
+        <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/40">Transparent verification history</div>
         {rows.length === 0 ? (
           <p className="mt-1 text-[12px] text-pine-900/55">No verification submitted yet.</p>
         ) : (
@@ -187,10 +187,10 @@ export default function CommunityVerification({ project }: { project: Project })
                         placeholder="What did you check? Required when rejecting."
                       />
                       <div className="mt-1.5 flex flex-wrap gap-2">
-                        <button className="btn-primary text-[11px]" onClick={() => review(v.id, 'approved')}>
+                        <button className="btn-primary text-[11px]" onClick={() => void review(v.id, 'approved')}>
                           <CheckCircle2 size={12} /> Approve verification
                         </button>
-                        <button className="btn-ghost text-[11px]" onClick={() => review(v.id, 'rejected')}>
+                        <button className="btn-ghost text-[11px]" onClick={() => void review(v.id, 'rejected')}>
                           <XCircle size={12} /> Reject
                         </button>
                       </div>

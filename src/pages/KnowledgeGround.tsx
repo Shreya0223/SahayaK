@@ -64,8 +64,8 @@ export default function KnowledgeGround() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="text-xs font-bold uppercase tracking-widest text-pine-700">Knowledge Ground</div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Two communities, one knowledge base</h1>
-          <p className="mt-1 text-sm font-semibold text-pine-900/55">«Focused within, connected across.»</p>
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Two communities, one knowledge base</h1>
+          <p className="mt-2 text-sm font-semibold text-pine-900/55">“Focused within, connected across.”</p>
         </div>
         {currentUser && (
           <button className="btn-primary" onClick={() => setComposerOpen((v) => !v)}>
@@ -222,7 +222,7 @@ export default function KnowledgeGround() {
             <div className="text-sm font-extrabold text-ink">Cross-community bridge</div>
             <p className="mt-1.5 text-xs leading-relaxed text-pine-900/70">
               Methods travel across domains — image diagnostics pipelines built for crop disease now inform medical
-              device triage threads. «Focused within, connected across.»
+              device triage threads. “Focused within, connected across.”
             </p>
           </div>
         </div>

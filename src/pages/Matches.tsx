@@ -31,7 +31,7 @@ export default function Matches() {
   if (!currentUser) return null
 
   const submitInterest = async (matchId: string) => {
-    const res = expressInterest(matchId, notes[matchId])
+    const res = await expressInterest(matchId, notes[matchId])
     useStore.getState().setToast(res.message, res.ok ? 'success' : 'error')
     if (res.ok) {
       setOpenNote(null)
@@ -46,8 +46,8 @@ export default function Matches() {
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-navy">
             <Sparkles size={13} /> AI expert matching · human approved
           </div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Smart matching hub</h1>
-          <p className="mt-1 max-w-2xl text-sm text-pine-900/55">
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Smart matching hub</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-pine-900/55">
             Matches are scored from required skills, expertise, interests and district — then reviewed by an admin before anyone is contacted.
           </p>
         </div>
@@ -103,7 +103,7 @@ export default function Matches() {
                   </div>
 
                   <div className="mt-3 rounded-xl bg-pine-900/[0.03] p-3">
-                    <div className="text-[10px] font-black uppercase tracking-widest text-pine-900/45">Why you were matched</div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-widest text-pine-900/45">Why you were matched</div>
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {m.reasons.map((r) => <span key={r} className="chip bg-paper text-[11px] text-pine-900/65">{r}</span>)}
                     </div>

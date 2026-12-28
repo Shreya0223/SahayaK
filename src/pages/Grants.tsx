@@ -35,7 +35,7 @@ export default function Grants() {
           <p className="chip inline-flex items-center gap-1.5 border-pine-700/20 bg-pine-100 px-3 py-1.5 text-pine-800">
             <Landmark size={14} /> Grants & Funding
           </p>
-          <h1 className="mt-3 font-display text-3xl font-extrabold tracking-tight text-pine-900 sm:text-4xl">
+          <h1 className="mt-3 font-display text-2xl font-extrabold leading-tight tracking-tight text-pine-900 sm:text-3xl">
             Turn validated work into funded work
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-pine-900/60">

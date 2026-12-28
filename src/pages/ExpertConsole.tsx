@@ -24,11 +24,11 @@ export default function ExpertConsole() {
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-navy">
             <GraduationCap size={13} /> Faculty / domain expert console
           </div>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-ink">Dr. {me?.name.replace(/^Dr\.\s*/, '')}</h1>
-          <p className="mt-1 text-sm text-pine-900/55">{me?.title} · {me?.institution}</p>
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold leading-tight tracking-tight text-ink sm:text-3xl">Dr. {me?.name.replace(/^Dr\.\s*/, '')}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-pine-900/55">{me?.title} · {me?.institution}</p>
         </div>
         <div className="chip bg-royal-100 px-3 py-1.5 text-royal-800">
-          «Students build the technology; experts validate the domain.»
+          “Students build the technology; experts validate the domain.”
         </div>
       </div>
 
@@ -56,15 +56,15 @@ export default function ExpertConsole() {
                   <div className="mt-1 text-xs text-pine-900/55">{prob?.domain === 'agri' ? '🌾' : '🏥'} {prob?.title.slice(0, 76)}…</div>
                   <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                     <div className="rounded-xl bg-pine-900/[0.04] p-2">
-                      <div className="text-sm font-black text-ink">{prj.stageProgress}%</div>
+                      <div className="text-sm font-extrabold text-ink">{prj.stageProgress}%</div>
                       <div className="text-[9px] font-bold uppercase text-pine-900/45">Progress</div>
                     </div>
                     <div className="rounded-xl bg-pine-900/[0.04] p-2">
-                      <div className="text-sm font-black text-ink">{prj.team.length}</div>
+                      <div className="text-sm font-extrabold text-ink">{prj.team.length}</div>
                       <div className="text-[9px] font-bold uppercase text-pine-900/45">Members</div>
                     </div>
                     <div className="rounded-xl bg-pine-900/[0.04] p-2">
-                      <div className="text-sm font-black text-ink">{team.filter((t) => t.role === 'student').length} disciplines</div>
+                      <div className="text-sm font-extrabold text-ink">{team.filter((t) => t.role === 'student').length} disciplines</div>
                       <div className="text-[9px] font-bold uppercase text-pine-900/45">Coverage</div>
                     </div>
     </div>

@@ -35,12 +35,9 @@ export default class ErrorBoundary extends Component<Props, State> {
           <TriangleAlert size={26} />
         </span>
         <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-ink">Something went wrong on this page</h1>
-        <p className="mt-2 max-w-md text-sm text-pine-900/60">
-          Your saved work is safe. Retry the page — if it keeps failing, head home and try again from there.
+        <p className="mt-2 max-w-md text-sm leading-relaxed text-pine-900/60">
+          Your saved work is safe. Retry this page first. If it keeps failing, reload the app or go home and try again from there.
         </p>
-        <pre className="mt-4 max-h-32 w-full overflow-auto rounded-xl bg-pine-900/[0.05] p-3 text-left text-[11px] text-pine-900/60">
-          {this.state.error.message}
-        </pre>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button className="btn-primary" onClick={this.retry}><RotateCcw size={15} /> Retry</button>
           <Link to="/" className="btn-secondary" onClick={this.retry}>Go home</Link>

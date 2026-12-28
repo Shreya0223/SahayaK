@@ -86,7 +86,7 @@ export default function Profile() {
             />
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-black tracking-tight text-ink">{me.name}</h1>
+            <h1 className="text-2xl font-extrabold tracking-tight text-ink">{me.name}</h1>
             <p className="text-sm text-pine-900/55">{me.title} {me.institution && `· ${me.institution}`}</p>
             {me.email && <p className="text-xs text-pine-900/45">{me.email}{me.emailVerified && ' · ✓ verified'}</p>}
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -136,7 +136,7 @@ export default function Profile() {
               <div className="flex gap-2 text-center">
                 {([['Gold', credStats.gold, 'bg-peach-200 text-pine-900'], ['Silver', credStats.silver, 'bg-pine-900/10 text-pine-800'], ['Bronze', credStats.bronze, 'bg-peach-50 text-pine-900']] as const).map(([label, n, tone]) => (
                   <div key={label} className={cx('rounded-2xl px-4 py-2', tone)}>
-                    <div className="text-lg font-black leading-none">{n}</div>
+                    <div className="text-lg font-extrabold leading-none">{n}</div>
                     <div className="mt-0.5 text-[9px] font-bold uppercase tracking-widest">{label}</div>
                   </div>
                 ))}
@@ -263,9 +263,9 @@ export default function Profile() {
         <div className="card p-5">
           <h2 className="text-sm font-extrabold text-ink">Activity</h2>
           <div className="mt-2 grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-xl bg-pine-900/[0.04] p-3"><div className="text-xl font-black text-ink">{myProblems.length}</div><div className="text-[10px] font-bold uppercase text-pine-900/45">Problems</div></div>
-            <div className="rounded-xl bg-pine-900/[0.04] p-3"><div className="text-xl font-black text-ink">{myProjects.length}</div><div className="text-[10px] font-bold uppercase text-pine-900/45">Projects</div></div>
-            <div className="rounded-xl bg-pine-900/[0.04] p-3"><div className="text-xl font-black text-ink">{(me.domains ?? []).length}</div><div className="text-[10px] font-bold uppercase text-pine-900/45">Domains</div></div>
+            <div className="rounded-xl bg-pine-900/[0.04] p-3"><div className="text-xl font-extrabold text-ink">{myProblems.length}</div><div className="text-[10px] font-bold uppercase text-pine-900/45">Problems</div></div>
+            <div className="rounded-xl bg-pine-900/[0.04] p-3"><div className="text-xl font-extrabold text-ink">{myProjects.length}</div><div className="text-[10px] font-bold uppercase text-pine-900/45">Projects</div></div>
+            <div className="rounded-xl bg-pine-900/[0.04] p-3"><div className="text-xl font-extrabold text-ink">{(me.domains ?? []).length}</div><div className="text-[10px] font-bold uppercase text-pine-900/45">Domains</div></div>
           </div>
         </div>
 
